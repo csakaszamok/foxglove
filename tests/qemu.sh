@@ -328,8 +328,7 @@ if wait_exit 120; then
   echo "$out" | grep -q "p9m-vm-setup: FATAL: could not hold docker_data's claude_secrets folder" \
     && echo "$out" | grep -q 'p9m-vm-run: setup failed' && ! echo "$out" | grep -q 'supervisord started' \
     && pass "without docker_data's claude_secrets folder the guest logs FATAL and powers off" \
-    || fail "secrets folder setup failure: $(echo "$out" | tail -8 | tr -d '' | tr '
-' '|')"
+    || fail "secrets folder setup failure: $(echo "$out" | tail -8 | tr -d "\r" | tr "\n" "|")"
 else
   fail "the guest kept running without docker_data's claude_secrets folder"; docker stop -t 40 "$NAME" >/dev/null
 fi
