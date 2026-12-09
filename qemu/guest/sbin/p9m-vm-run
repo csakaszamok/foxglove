@@ -3,6 +3,11 @@
 # docker-gen and sshd), with the environment the container was given (start-vm.sh writes /etc/p9m-vm.env on every
 # start). When it ends, the VM powers off, so the container exits and Docker's restart policy applies.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+if [ -e /run/p9m-setup-failed ]; then
+  echo "p9m-vm-run: setup failed (see the p9m-vm-setup FATAL line above): powering off"
+  poweroff
+  exit 1
+fi
 export HOME=/root
 # From the docker:dind image's config: the dind entrypoint makes and serves TLS under it
 export DOCKER_TLS_CERTDIR=/certs

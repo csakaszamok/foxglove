@@ -36,7 +36,7 @@ FROM ${KATA_IMAGE} AS sandbox
 FROM alpine:3.22
 # QEMU drops to the unprivileged user qemu once its devices are open (-run-with user=qemu): the guest-facing device
 # emulation does not run as root. virtiofsd stays root in the container: it writes files as the guest's uids
-RUN apk add --no-cache qemu-system-x86_64 virtiofsd socat openssh-client openssh-keygen e2fsprogs e2fsprogs-extra \
+RUN apk add --no-cache qemu-system-x86_64 virtiofsd socat su-exec openssh-client openssh-keygen e2fsprogs e2fsprogs-extra \
  && test -f /usr/share/qemu/bios-256k.bin \
  && { getent group qemu >/dev/null || addgroup -S qemu; } \
  && { getent passwd qemu >/dev/null || adduser -S -D -H -G qemu qemu; }

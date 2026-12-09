@@ -243,13 +243,27 @@ for c in $(seq 1 "$CYCLES"); do
   t=$(now)
   docker start "$NAME" >/dev/null
   if [ "$c" = 1 ]; then
-    te=$(now)
-    out=$(vexec -- true 2>&1); rc=$?
-    took=$(since "$te")
-    measure "p9m-vm-exec right after docker start: rc $rc after $took s: $out"
-    [ "$rc" = 126 ] && echo "$out" | grep -q 'container is not running' && awk -v s="$took" 'BEGIN { exit !(s < 5) }' \
-      && pass "p9m-vm-exec before the guest is up: exit 126, 'container is not running', within 5 s" \
-      || fail "p9m-vm-exec before the guest is up: rc $rc after $took s"
+    # From docker start until the guest's sshd answers: every attempt fails the same way, quickly. Polled every
+    # 0.2 s, so the attempts while slirp accepts but the guest does not answer yet (reset, or no banner) are included
+    msg='p9m-vm-exec: container is not running (the VM is starting or stopping)'
+    n=0 slow=0 max=0 bad= up=
+    end=$(( $(date +%s) + 180 ))
+    while [ "$(date +%s)" -lt "$end" ]; do
+      te=$(now); out=$(vexec -- true 2>&1); rc=$?; took=$(since "$te")
+      [ "$rc" = 0 ] && { up=1; break; }
+      n=$((n + 1))
+      max=$(awk -v a="$max" -v b="$took" 'BEGIN { print (b > a ? b : a) }')
+      awk -v s="$took" 'BEGIN { exit !(s >= 1) }' && slow=$((slow + 1))
+      if [ "$rc" != 126 ] || [ "$out" != "$msg" ] || ! awk -v s="$took" 'BEGIN { exit !(s < 5) }'; then
+        bad="$bad [rc $rc after $took s: $out]"
+      fi
+      sleep 0.2
+    done
+    measure "p9m-vm-exec from docker start: $n failed attempts before success, slowest $max s, $slow took 1 s or more"
+    [ "$n" -gt 0 ] && [ -z "$bad" ] \
+      && pass "p9m-vm-exec before the guest is up: every attempt exit 126, 'container is not running', under 5 s" \
+      || fail "p9m-vm-exec before the guest is up ($n attempts):$bad"
+    [ -n "$up" ] && pass "p9m-vm-exec works once the guest is up" || fail "p9m-vm-exec never succeeded after docker start"
   fi
   if wait_online tcp "$NAME.ssh" 180; then
     measure "cycle $c: wake (docker start to frpc online): $(since "$t") s"
@@ -257,15 +271,71 @@ for c in $(seq 1 "$CYCLES"); do
     fail "cycle $c: frpc not back"; docker logs --tail 100 "$NAME"; break
   fi
   wait_guest
-  if [ "$c" = 1 ]; then
-    vexec -- true && pass "p9m-vm-exec works once the guest is up" || fail "p9m-vm-exec after wake"
-  fi
   st=$(gssh 'cat /root/marker /var/lib/docker/volumes/claude_secrets/_data/k; docker image inspect -f ok test-built; docker ps -a --format "{{.Names}}"' 2>&1 | tr '\n' ' ')
   echo "after wake: $st"
   case "$st" in persisted*s3cret*ok*web*) pass "cycle $c: files, secrets, images and containers survive" ;; *) fail "cycle $c: lost state: $st" ;; esac
 done
 
-# --- 12. Disk growth: a larger VM_DOCKER_DISK_MB on a recreated container grows the inner disk ----------------------
+# --- 12. Paths the guest can write: start-vm.sh never writes through a guest-planted symlink -------------------------
+vol() { docker run --rm --entrypoint sh -v "$P-docker:/x" "$IMAGE" -c "$1"; }
+csum() { # md5 of the container's own start-vm.sh and /etc/passwd (docker cp works on a stopped container too)
+  local f
+  for f in /usr/local/bin/start-vm.sh /etc/passwd; do
+    docker cp "$NAME:$f" "$W/csum" && md5sum < "$W/csum" | cut -c1-32
+  done | tr '\n' ' '
+}
+wait_exit() { # container stopped by itself within $1 s
+  local i
+  for i in $(seq 1 "$1"); do [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = false ] && return 0; sleep 1; done
+  return 1
+}
+orig=$(csum)
+vexec -- sh -c 'ln -sfn /usr/local/bin/start-vm.sh /etc/p9m-vm.env && ln -sfn /etc/passwd /etc/ssh/p9m-exec.pub'
+docker stop -t 40 "$NAME" >/dev/null
+docker start "$NAME" >/dev/null
+if wait_online tcp "$NAME.ssh" 180; then
+  wait_guest
+  types=$(vexec -- stat -c %F /etc/p9m-vm.env /etc/ssh/p9m-exec.pub | tr '\n' ' ')
+  now_sum=$(csum)
+  echo "after restart: $types; container files: $orig -> $now_sum"
+  [ "$now_sum" = "$orig" ] && [ "$types" = "regular file regular file " ] && vexec -- true \
+    && pass "symlinks the guest planted at p9m-vm.env and p9m-exec.pub are replaced, not written through" \
+    || fail "guest symlinks: types $types, container files $orig -> $now_sum"
+else
+  fail "no boot after the guest planted symlinks"; docker logs --tail 60 "$NAME"
+fi
+
+docker stop -t 40 "$NAME" >/dev/null
+vol 'mv /x/p9m-docker.img /x/p9m-docker.img.real && ln -s /usr/local/bin/start-vm.sh /x/p9m-docker.img'
+docker start "$NAME" >/dev/null
+wait_exit 30
+out=$(docker logs --tail 5 "$NAME" 2>&1)
+echo "$out" | tail -2
+now_sum=$(csum)
+[ "$(docker inspect -f '{{.State.Running}} {{.State.ExitCode}}' "$NAME")" = "false 1" ] \
+  && echo "$out" | grep -q 'p9m-docker.img is not a regular file' && [ "$now_sum" = "$orig" ] \
+  && pass "a symlink at p9m-docker.img: start refuses with a clear message and follows nothing" \
+  || fail "symlink at p9m-docker.img: $(docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$NAME"), files $orig -> $now_sum"
+vol 'rm /x/p9m-docker.img && mv /x/p9m-docker.img.real /x/p9m-docker.img'
+
+# --- 13. A setup error in the guest powers the VM off instead of running a sandbox without its secrets folder -------
+vol 'mv /x/claude_secrets /x/claude_secrets.real && touch /x/claude_secrets'
+docker start "$NAME" >/dev/null
+if wait_exit 120; then
+  out=$(docker logs --tail 40 "$NAME" 2>&1)
+  echo "$out" | grep -E 'FATAL|setup failed'
+  echo "$out" | grep -q "p9m-vm-setup: FATAL: could not hold docker_data's claude_secrets folder" \
+    && echo "$out" | grep -q 'p9m-vm-run: setup failed' && ! echo "$out" | grep -q 'supervisord started' \
+    && pass "without docker_data's claude_secrets folder the guest logs FATAL and powers off" \
+    || fail "secrets folder setup failure: $(echo "$out" | tail -5)"
+else
+  fail "the guest kept running without docker_data's claude_secrets folder"; docker stop -t 40 "$NAME" >/dev/null
+fi
+vol 'rm /x/claude_secrets && mv /x/claude_secrets.real /x/claude_secrets'
+docker start "$NAME" >/dev/null
+wait_online tcp "$NAME.ssh" 180 && wait_guest || { fail "no boot after the secrets folder was restored"; docker logs --tail 60 "$NAME"; }
+
+# --- 14. Disk growth: a larger VM_DOCKER_DISK_MB on a recreated container grows the inner disk ----------------------
 df_mb() { vexec -- df -m /var/lib/docker | awk 'NR == 2 { print $2 }'; }
 before=$(df_mb)
 sum=$(vexec -- sh -c 'head -c 100000000 /dev/urandom > /var/lib/docker/growth-test && sync && md5sum /var/lib/docker/growth-test' | awk '{ print $1 }')
@@ -278,12 +348,29 @@ if wait_online tcp "$NAME.ssh" 180; then
   after=$(df_mb)
   sum2=$(vexec -- md5sum /var/lib/docker/growth-test | awk '{ print $1 }')
   measure "inner disk: df -m total $before MiB at 2048, $after MiB at 4096"
-  docker logs "$NAME" 2>&1 | grep -E '^p9m-qemu: .*disk' | tail -3
+  docker logs "$NAME" 2>&1 | grep -E '^p9m-qemu: .*(disk|filesystem)' | tail -3
   [ -n "$after" ] && [ "$after" -ge 3700 ] && [ "$after" -le 4096 ] && [ -n "$sum" ] && [ "$sum" = "$sum2" ] \
     && pass "the inner disk grew to about 4 GB and the file on it is intact" \
     || fail "disk growth: df $before -> $after MiB, md5 $sum -> $sum2"
 else
   fail "no boot after growing the disk"; docker logs --tail 100 "$NAME"
+fi
+
+# --- 15. An interrupted grow (file longer than its filesystem) is finished at the next start -----------------------
+docker stop -t 40 "$NAME" >/dev/null
+vol 'truncate -s 5120M /x/p9m-docker.img'
+docker start "$NAME" >/dev/null
+if wait_online tcp "$NAME.ssh" 180; then
+  wait_guest
+  after5=$(df_mb)
+  sum3=$(vexec -- md5sum /var/lib/docker/growth-test | awk '{ print $1 }')
+  measure "inner disk: df -m total $after5 MiB after the file was made 5120 MiB without a resize"
+  docker logs --tail 60 "$NAME" 2>&1 | grep -E '^p9m-qemu: .*(disk|filesystem)' | tail -3
+  [ -n "$after5" ] && [ "$after5" -ge 4800 ] && [ "$after5" -le 5120 ] && [ -n "$sum" ] && [ "$sum" = "$sum3" ] \
+    && pass "a filesystem smaller than its file grows to the file's length at start" \
+    || fail "interrupted grow: df $after5 MiB, md5 $sum -> $sum3"
+else
+  fail "no boot after an interrupted grow"; docker logs --tail 100 "$NAME"
 fi
 
 echo "--- last container log lines"

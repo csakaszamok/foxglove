@@ -48,50 +48,75 @@ fi
 disk_mb=${VM_DOCKER_DISK_MB:-20480}
 case "$disk_mb" in ''|*[!0-9]*|0*) die "VM_DOCKER_DISK_MB must be a size in MiB, not '$disk_mb'" ;; esac
 
+# --- Paths the guest can write -------------------------------------------------------------------------------------
+# Guest root writes all of /vm/rootfs over virtiofs, so anything there may be a symlink it planted to a container file.
+# The guest is not running yet (virtiofsd and QEMU start below), so what is checked here stays as checked. No
+# directory on the way may be a symlink, and files are replaced (rm, then rename from /run/p9m), never written through
+for d in "$ROOTFS/etc" "$ROOTFS/etc/ssh" "$ROOTFS/var" "$ROOTFS/var/lib" "$ROOTFS/var/lib/docker"; do
+  [ ! -L "$d" ] && [ -d "$d" ] || die "$d is not a directory (a symbolic link?): refusing to start"
+done
+mkdir -p "$RUN"
+rm -f "$RUN"/*.sock "$RUN"/exec-key* "$RUN"/new.*
+put() { # put SRC DST MODE: SRC (in /run/p9m) replaces DST
+  chmod "$3" "$1"
+  rm -f "$2" 2>/dev/null || true
+  { [ ! -e "$2" ] && [ ! -L "$2" ]; } || die "cannot replace $2 (a directory?): refusing to start"
+  mv "$1" "$2" || die "cannot write $2"
+}
+
 # --- The guest's environment ---------------------------------------------------------------------------------------
 # Written on every start, so a changed token or domain reaches the guest. On the share: guest root can read it, and
 # has the same values in its own environment anyway
 umask 077
-: > "$ROOTFS/etc/p9m-vm.env"
 for v in FRP_SERVER_ADDR FRP_SERVER_PORT FRP_TOKEN BASE_DOMAIN; do
   eval "val=\${$v:-}"
-  printf "%s='%s'\n" "$v" "$(printf %s "$val" | sed "s/'/'\\\\''/g")" >> "$ROOTFS/etc/p9m-vm.env"
-done
-printf "DNS_SERVER='%s'\n" "${DNS_SERVER:-10.0.2.3}" >> "$ROOTFS/etc/p9m-vm.env"
+  printf "%s='%s'\n" "$v" "$(printf %s "$val" | sed "s/'/'\\''/g")"
+done > "$RUN/new.env"
+printf "DNS_SERVER='%s'\n" "${DNS_SERVER:-10.0.2.3}" >> "$RUN/new.env"
+put "$RUN/new.env" "$ROOTFS/etc/p9m-vm.env" 600
 
 # --- The exec key (p9m-vm-exec) ------------------------------------------------------------------------------------
 # Fresh on every start. The private half stays in the container's /run/p9m, which the guest cannot see. The guest's
 # sshd takes the public half only from 10.0.2.2, where the hostfwd connections come from (sshd_config.d/p9m-exec.conf)
-mkdir -p "$RUN"
-rm -f "$RUN"/*.sock "$RUN/exec-key" "$RUN/exec-key.pub"
 ssh-keygen -q -t ed25519 -N '' -C p9m-vm-exec -f "$RUN/exec-key"
 umask 022
-install -m 644 "$RUN/exec-key.pub" "$ROOTFS/etc/ssh/p9m-exec.pub"
-rm -f "$RUN/exec-key.pub"
+put "$RUN/exec-key.pub" "$ROOTFS/etc/ssh/p9m-exec.pub" 644
 
 # --- The inner Docker's disk ---------------------------------------------------------------------------------------
 # An ext4 image file in the docker_data volume, attached as virtio-blk. Over virtiofs, image layers do not extract
-# (chown -h on a symlink fails), so the inner Docker's data cannot live on the share itself
+# (chown -h on a symlink fails), so the inner Docker's data cannot live on the share itself. The guest can write the
+# file (it is in a guest-writable volume): never follow it as a link, and read or repair its filesystem only as qemu
 img="$ROOTFS/var/lib/docker/p9m-docker.img"
 want=$(( disk_mb * 1048576 ))
-if [ ! -f "$img" ]; then
+asqemu() { su-exec qemu "$@"; }
+if [ -L "$img" ] || { [ -e "$img" ] && [ ! -f "$img" ]; }; then
+  die "$img is not a regular file (a symbolic link?): refusing to start"
+elif [ ! -e "$img" ]; then
   log "making the inner Docker's disk: $disk_mb MiB, sparse"
   truncate -s "$want" "$img" \
-    && mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$img" \
+    && chown -h qemu "$img" \
+    && asqemu mkfs.ext4 -q -F -m 0 -E lazy_itable_init=1,lazy_journal_init=1 "$img" \
     || { rm -f "$img"; die "could not make $img"; }
 else
+  chown -h qemu "$img"
   have=$(stat -c %s "$img")
   if [ "$want" -gt "$have" ]; then
     log "growing the inner Docker's disk: $((have / 1048576)) MiB to $disk_mb MiB"
     truncate -s "$want" "$img" || die "could not grow $img"
-    # e2fsck exits 1 when it fixed something; 4 and above mean errors it left
-    e2fsck -fy "$img" >/dev/null || [ $? -lt 4 ] || die "e2fsck found errors it could not fix in $img"
-    resize2fs "$img" >/dev/null 2>&1 || die "resize2fs failed on $img"
+    have=$want
   elif [ "$want" -lt "$have" ]; then
     log "VM_DOCKER_DISK_MB=$disk_mb is below the inner Docker's disk ($((have / 1048576)) MiB): it is never shrunk"
   fi
+  # The filesystem grows to the file's length whenever it is smaller: also after a grow that was interrupted
+  fs=$(asqemu dumpe2fs -h "$img" 2>/dev/null | awk -F: '/^Block count/ { c = $2 } /^Block size/ { s = $2 } END { printf "%.0f", c * s }')
+  [ "$fs" -gt 0 ] || die "$img holds no ext4 filesystem dumpe2fs can read"
+  if [ "$fs" -lt "$have" ]; then
+    log "growing the inner Docker's filesystem: $((fs / 1048576)) MiB to $((have / 1048576)) MiB"
+    # e2fsck exits 1 when it fixed something; 4 and above mean errors it left
+    out=$(asqemu e2fsck -fy "$img" 2>&1) || [ $? -lt 4 ] || die "e2fsck found errors it could not fix in $img: $out"
+    out=$(asqemu resize2fs "$img" 2>&1) || die "resize2fs failed on $img: $out"
+  fi
 fi
-chown qemu "$img"
 
 # --- virtiofsd -----------------------------------------------------------------------------------------------------
 vfsd=$(command -v virtiofsd || echo /usr/libexec/virtiofsd)
