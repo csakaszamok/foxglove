@@ -320,14 +320,16 @@ vol 'rm /x/p9m-docker.img && mv /x/p9m-docker.img.real /x/p9m-docker.img'
 
 # --- 13. A setup error in the guest powers the VM off instead of running a sandbox without its secrets folder -------
 vol 'mv /x/claude_secrets /x/claude_secrets.real && touch /x/claude_secrets'
+since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 docker start "$NAME" >/dev/null
 if wait_exit 120; then
-  out=$(docker logs --tail 40 "$NAME" 2>&1)
+  out=$(docker logs --since "$since" "$NAME" 2>&1)
   echo "$out" | grep -E 'FATAL|setup failed'
   echo "$out" | grep -q "p9m-vm-setup: FATAL: could not hold docker_data's claude_secrets folder" \
     && echo "$out" | grep -q 'p9m-vm-run: setup failed' && ! echo "$out" | grep -q 'supervisord started' \
     && pass "without docker_data's claude_secrets folder the guest logs FATAL and powers off" \
-    || fail "secrets folder setup failure: $(echo "$out" | tail -5)"
+    || fail "secrets folder setup failure: $(echo "$out" | tail -8 | tr -d '' | tr '
+' '|')"
 else
   fail "the guest kept running without docker_data's claude_secrets folder"; docker stop -t 40 "$NAME" >/dev/null
 fi
