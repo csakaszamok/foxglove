@@ -1,0 +1,6 @@
+# busybox init, PID 1 of the sandbox VM: reaps orphans (the inner containers' shims) and runs the shutdown steps on
+# `poweroff`. Its console is hvc0, which QEMU writes to the container's log
+::sysinit:/sbin/p9m-vm-setup
+::once:/sbin/p9m-vm-run
+::once:/sbin/p9m-vm-ctl
+::shutdown:/sbin/p9m-vm-stop
