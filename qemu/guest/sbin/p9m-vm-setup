@@ -25,16 +25,30 @@ ip addr add 10.0.2.15/24 dev eth0
 ip route add default via 10.0.2.2
 log "eth0: $(ip -4 -o addr show eth0 | awk '{ print $4 }')"
 
-# The inner Docker's disk, when start-vm.sh attached one: mounted over the share's /var/lib/docker, so the guest
-# never sees the image file itself
+# The inner Docker's disk (start-vm.sh attaches it as virtio-blk, serial p9m-docker): mounted over the share's
+# /var/lib/docker, so the guest never sees the image file itself. Before it goes on, the share's claude_secrets folder
+# (in the docker_data volume, beside the image file) is held on a temporary mount point; it then goes on the inner
+# Docker's volumes/claude_secrets, so the secrets volume lives in docker_data's folder and never in the disk image
+dev=
 for b in /sys/block/vd*; do
-  [ -e "$b" ] || continue
-  if [ "$(cat "$b/serial" 2>/dev/null)" = p9m-docker ]; then
-    dev=/dev/${b##*/}
-    if mount -t ext4 -o discard,nodev,nosuid "$dev" /var/lib/docker; then log "/var/lib/docker: $dev (ext4)"
-    else log "could not mount $dev on /var/lib/docker"; fi
-  fi
+  [ "$(cat "$b/serial" 2>/dev/null)" = p9m-docker ] && dev=/dev/${b##*/}
 done
+if [ -z "$dev" ]; then
+  log "no inner Docker disk: /var/lib/docker stays on the share"
+else
+  mkdir -p /var/lib/docker/claude_secrets /run/p9m-secrets
+  mount --bind /var/lib/docker/claude_secrets /run/p9m-secrets
+  if mount -t ext4 -o discard,nodev,nosuid "$dev" /var/lib/docker; then
+    log "/var/lib/docker: $dev (ext4)"
+    mkdir -p /var/lib/docker/volumes/claude_secrets
+    mount --bind /run/p9m-secrets /var/lib/docker/volumes/claude_secrets \
+      && log "/var/lib/docker/volumes/claude_secrets: docker_data's claude_secrets folder"
+  else
+    log "could not mount $dev on /var/lib/docker"
+  fi
+  umount /run/p9m-secrets
+  rmdir /run/p9m-secrets
+fi
 
 name=$(tr -d '[:space:]' < /etc/instance/name 2>/dev/null)
 [ -n "$name" ] && hostname "$name"

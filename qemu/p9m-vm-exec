@@ -1,3 +1,74 @@
 #!/bin/sh
-echo "p9m-vm-exec: not implemented yet" >&2
-exit 1
+# Runs a command in the sandbox VM, the way `docker exec` runs one in a container: docker exec into a -qemu
+# container lands next to QEMU, so p9m runs `docker exec <c> p9m-vm-exec ... -- CMD...` instead.
+#
+#   p9m-vm-exec [-t] [-i] [-w DIR] [-e K=V]... -- CMD...
+#
+#   -t      a terminal for the command      -i    pass stdin (else the command reads nothing)
+#   -w DIR  working directory               -e    K=V in the command's environment (repeatable)
+#
+# Over ssh to the guest's sshd through QEMU's hostfwd (127.0.0.1:2222), as root with the exec key start-vm.sh makes
+# on every start. Exits with CMD's exit code; 126 with "container is not running" while the guest's sshd does not
+# answer (the VM is starting or stopping); 2 on a usage error.
+usage() { echo "usage: p9m-vm-exec [-t] [-i] [-w DIR] [-e K=V]... -- CMD..." >&2; exit 2; }
+not_running() { echo "p9m-vm-exec: container is not running (the VM is starting or stopping)" >&2; exit 126; }
+
+KEY=/run/p9m/exec-key
+HOST_KEYS=/vm/rootfs/etc/ssh/host-keys
+
+# Appends $1 to $cmd as one word for the remote shell: single-quoted, each ' as '\''
+cmd=
+add() {
+  rest=$1 q=
+  while :; do
+    case $rest in
+      *\'*) q="$q${rest%%\'*}'\\''"; rest=${rest#*\'} ;;
+      *) q="$q$rest"; break ;;
+    esac
+  done
+  cmd="$cmd '$q'"
+}
+
+tty=-T stdin=-n dir= envs=
+while getopts tiw:e: opt; do
+  case $opt in
+    t) tty=-tt ;;
+    i) stdin= ;;
+    w) dir=$OPTARG ;;
+    e) case $OPTARG in [A-Za-z_]*=*) ;; *) usage ;; esac
+       cmd=; add "$OPTARG"; envs="$envs$cmd" ;;
+    *) usage ;;
+  esac
+done
+shift $((OPTIND - 1))
+[ $# -gt 0 ] || usage
+
+cmd=
+for a in "$@"; do add "$a"; done
+cmd="exec${envs:+ env$envs}$cmd"
+if [ -n "$dir" ]; then
+  run=$cmd; cmd=; add "$dir"
+  cmd="cd --$cmd && $run"
+fi
+
+[ -r "$KEY" ] || not_running
+tmp=$(mktemp -d) || exit 1
+trap 'rm -rf "$tmp"' EXIT
+# The guest's host keys (sshd-prepare.sh makes them on the share on first boot): nothing else answers as the guest
+for f in "$HOST_KEYS"/ssh_host_*_key.pub; do
+  [ -f "$f" ] && printf '[127.0.0.1]:2222 %s\n' "$(cut -d' ' -f1,2 "$f")"
+done > "$tmp/known_hosts"
+[ -s "$tmp/known_hosts" ] || not_running
+
+# ssh's own messages go to its log (-E); the command's stderr stays on stderr
+# shellcheck disable=SC2086
+ssh -F /dev/null -E "$tmp/log" $tty $stdin -i "$KEY" -p 2222 \
+  -o UserKnownHostsFile="$tmp/known_hosts" -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes \
+  -o BatchMode=yes -o ConnectTimeout=3 -o IdentitiesOnly=yes -o IdentityAgent=none -o LogLevel=ERROR \
+  root@127.0.0.1 "$cmd"
+rc=$?
+if [ "$rc" = 255 ] && [ -s "$tmp/log" ]; then
+  grep -qiE 'connection (refused|reset|closed)|timed out|kex_exchange_identification' "$tmp/log" && not_running
+  cat "$tmp/log" >&2
+fi
+exit "$rc"

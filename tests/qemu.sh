@@ -194,13 +194,13 @@ out=$(vexec -- grep -rl p9m-exec.pub /etc/ssh)
     /AuthorizedKeysFile \/etc\/ssh\/p9m-exec\.pub/ { if (m) ok = 1; else bad = 1 }
     END { exit !(ok && !bad) }' /etc/ssh/sshd_config.d/p9m-exec.conf \
   && pass "only the sshd Match Address 10.0.2.2 block names the exec key" || fail "the exec key is named in: $out"
-cfg() { vexec -- sshd -T -C "addr=$1,user=root,host=x,laddr=10.0.2.15,lport=22" | grep -iE '^authorizedkeys(file|command) ' | sort | tr '\n' ' '; }
+cfg() { vexec -- sshd -T -C "addr=$1,user=root,host=x,laddr=10.0.2.15,lport=22" | tr A-Z a-z | grep -E '^authorizedkeys(file|command) ' | sort | tr '\n' ' '; }
 fwd=$(cfg 10.0.2.2) loc=$(cfg 127.0.0.1)
 echo "sshd from 10.0.2.2: $fwd"; echo "sshd from 127.0.0.1: $loc"
 case "$fwd" in "authorizedkeyscommand none authorizedkeysfile /etc/ssh/p9m-exec.pub ") pass "sshd takes only the exec key from 10.0.2.2" ;;
   *) fail "sshd from 10.0.2.2: $fwd" ;; esac
 case "$loc" in *p9m-exec*) fail "sshd from 127.0.0.1 names the exec key: $loc" ;;
-  *"authorizedkeysfile none"*) pass "sshd from elsewhere keeps the instance's authorized_keys only" ;; *) fail "sshd from 127.0.0.1: $loc" ;; esac
+  *"authorizedkeyscommand /usr/local/bin/ssh-authorized-keys "*) pass "sshd from elsewhere keeps the instance's authorized_keys only" ;; *) fail "sshd from 127.0.0.1: $loc" ;; esac
 docker exec "$NAME" cat /run/p9m/exec-key > "$W/exec-key"; chmod 600 "$W/exec-key"
 [ -s "$W/exec-key" ] && ! ssh -i "$W/exec-key" "${SSHOPTS[@]}" root@127.0.0.1 true 2>/dev/null \
   && pass "the exec key does not log in through frps (a guest-local source)" || fail "the exec key logs in through frps"

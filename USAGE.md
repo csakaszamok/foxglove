@@ -5,6 +5,7 @@
 - A running **frp server** (`frps`) accessible from the host
 - **Sysbox variant (recommended):** [Sysbox runtime](https://github.com/nestybox/sysbox) installed on the host — no `--privileged` needed, safer for production
 - **Kata variant:** a host with KVM and [Kata Containers](https://katacontainers.io/) registered in Docker as the `kata` runtime; no `--privileged`
+- **QEMU variant:** only `/dev/kvm` reachable by containers (Linux with KVM, or Docker Desktop on Windows with WSL 2); nothing to install, no `--privileged`, no added capability
 - **DinD variant:** Docker with `--privileged` support — use this on Windows or on hosts where Sysbox is not available; intended for development
 
 ---
@@ -33,7 +34,7 @@ docker run -d --runtime=sysbox-runc \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.0-sysbox
+  ghcr.io/csakaszamok/foxglove:0.13.1-sysbox
 ```
 
 **DinD variant (development / Windows):**
@@ -46,7 +47,7 @@ docker run -d --privileged \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.0-dind
+  ghcr.io/csakaszamok/foxglove:0.13.1-dind
 ```
 
 **Kata variant (Kata Containers guest):**
@@ -65,7 +66,7 @@ docker run -d --runtime kata \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.0-kata
+  ghcr.io/csakaszamok/foxglove:0.13.1-kata
 ```
 
 `DNS_SERVER` is the IP of a DNS server the guest can reach (for example a CoreDNS container on the same network;
@@ -79,6 +80,30 @@ a user-defined network; the compose project in `tests/test-kata.sh` is a worked 
 `--modcaps`); host kernel 5.8 or newer; and Docker's data root mounted `nosuid,nodev` (self-bind mounts of
 `/var/lib/docker` and `/var/lib/containerd`, not `noexec`). Why: virtiofsd maps guest root to host root, so without
 these a sandbox's root can plant device nodes and setuid-root files on host volumes. p9m's install script sets this up.
+
+**QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
+```sh
+docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 40   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.13.1-qemu
+```
+
+The container runs QEMU and virtiofsd; the sandbox (dockerd, frpc, sshd) runs in the guest. Everything the other
+variants mount at a path goes under `/vm/rootfs` here (`/vm/rootfs/etc/instance/name`, `/vm/rootfs/var/lib/docker`,
+`/vm/rootfs/etc/ssh/host-keys`, ...). Without `/dev/kvm` the container exits at once with an error: there is no
+software fallback. `--stop-timeout 40` gives the guest time to stop dockerd and its containers on `docker stop`.
+
+- **Memory and CPUs:** the guest gets the container's memory limit less `VM_OVERHEAD_MB` (default 320, for QEMU and
+  virtiofsd), and as many vCPUs as the CPU quota rounded up. `docker update` takes effect at the next start.
+- **The inner Docker's data** is an ext4 disk image, `p9m-docker.img` in the `/var/lib/docker` volume, made sparse on
+  first start at `VM_DOCKER_DISK_MB` (default 20480). Set a larger value and recreate the container to grow it; it is
+  never shrunk. The inner `claude_secrets` volume is kept in the volume's `claude_secrets/` folder instead.
+- **Commands in the guest:** `docker exec` runs next to QEMU, not in the guest. Use `p9m-vm-exec`, which takes
+  `docker exec`'s main options and returns the command's exit code:
+  ```sh
+  docker exec foxglove p9m-vm-exec -- docker ps
+  docker exec -it foxglove p9m-vm-exec -t -i -w /srv -e TERM=xterm -- sh
+  ```
+  While the guest is starting or stopping it prints `container is not running` and exits 126.
+- **Logs:** `docker logs` shows the guest's console (kernel, init, supervisord).
 
 Or with Docker Compose — copy `docker-compose.example.yml` to `docker-compose.yml` and fill in the values.
 
@@ -141,6 +166,8 @@ dashboard) away from the ports the apps publish.
 | `FRP_SERVER_PORT` | yes | `7000` | frp server port |
 | `FRP_TOKEN` | yes | `s3cr3t` | frp authentication token |
 | `BASE_DOMAIN` | yes | `example.com` | base domain for generated subdomains |
+| `VM_OVERHEAD_MB` | no (QEMU) | `320` | memory kept for QEMU and virtiofsd; the guest gets the rest of the container's limit |
+| `VM_DOCKER_DISK_MB` | no (QEMU) | `20480` | size of the inner Docker's disk in MiB; grown on a start where larger, never shrunk |
 
 ---
 
