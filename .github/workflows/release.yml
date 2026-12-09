@@ -1,6 +1,7 @@
 name: release
 
-# Builds and pushes ghcr.io/csakaszamok/foxglove:<version>-dind, :<version>-sysbox and :<version>-kata.
+# Builds and pushes ghcr.io/csakaszamok/foxglove:<version>-dind, :<version>-sysbox, :<version>-kata and
+# :<version>-qemu (built from the -kata image just pushed).
 # Runs on a v* tag push. Can also be started by hand for an existing tag
 # (e.g. one created before this workflow existed): the workflow definition
 # comes from the branch it is started on, the image is built from the tag.
@@ -85,6 +86,20 @@ jobs:
           file: Dockerfile.kata
           push: true
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-kata
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
+
+      - name: Build and push qemu
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.qemu
+          push: true
+          build-args: |
+            KATA_IMAGE=${{ env.IMAGE }}:${{ steps.version.outputs.version }}-kata
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-qemu
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}

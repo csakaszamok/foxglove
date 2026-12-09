@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.13.1
+
+### Added
+- A `-qemu` image (`ghcr.io/csakaszamok/foxglove:<version>-qemu`): the `-kata` image booted as a QEMU/KVM guest inside an
+  ordinary container that gets only `--device /dev/kvm` (no `--privileged`, no added capability, Docker's default
+  seccomp profile), so a host needs nothing installed beyond KVM; Docker Desktop on Windows (WSL 2) works.
+  virtiofsd shares the guest root and the sandbox's volumes (mounted under `/vm/rootfs`) with the Kata runtime's xattr
+  map and `--modcaps=-mknod:-setfcap`; networking is QEMU's user mode inside the container's own network namespace, so
+  the guest reaches what the container reaches and needs no DNS sidecar. `docker stop` powers the guest off cleanly.
+- The inner Docker's data lives on an ext4 disk image, `p9m-docker.img` in the `docker_data` volume (image layers do
+  not extract over virtiofs): sparse, `VM_DOCKER_DISK_MB` in size (default 20480), grown on a start where that is
+  larger, never shrunk. The inner `claude_secrets` volume stays in the volume's `claude_secrets/` folder, not in the
+  disk image.
+- `p9m-vm-exec [-t] [-i] [-w DIR] [-e K=V]... -- CMD...` in the `-qemu` image runs a command in the guest (a plain
+  `docker exec` lands next to QEMU): ssh through a loopback port with a key made on every start, which the guest's
+  sshd accepts only from that port. Exits with the command's code, or 126 while the guest is starting or stopping.
+- Guest memory is the container's memory limit less `VM_OVERHEAD_MB` (default 320); vCPUs follow its CPU quota.
+
 ## 0.13.0
 
 ### Changed (breaking)

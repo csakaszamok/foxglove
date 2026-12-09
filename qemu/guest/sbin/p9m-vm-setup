@@ -1,0 +1,59 @@
+#!/bin/sh
+# sysinit: the mounts a container runtime would have made, the network QEMU's user-mode stack expects, the hostname.
+# Root (/) is the virtiofs share of the container's /vm/rootfs, the sandbox's volumes under it.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+log() { echo "p9m-vm-setup: $*"; }
+# A setup error the sandbox must not run with: p9m-vm-run sees the mark and powers the VM off instead of starting it
+fatal() { log "FATAL: $*"; : > /run/p9m-setup-failed; }
+
+mountpoint -q /proc || mount -t proc proc /proc
+mountpoint -q /sys || mount -t sysfs sysfs /sys
+mountpoint -q /dev || mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts /dev/shm
+mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+mount -t tmpfs -o mode=1777,nosuid,nodev shm /dev/shm
+# In guest memory, not on the share: sockets and pid files (supervisord's in /tmp, dockerd's in /run) must not
+# outlive a stop, and nothing written here reaches the host
+mount -t tmpfs -o mode=755,nosuid,nodev run /run
+mount -t tmpfs -o mode=1777,nosuid,nodev tmp /tmp
+mount -t cgroup2 -o nsdelegate cgroup2 /sys/fs/cgroup
+mount -t securityfs securityfs /sys/kernel/security 2>/dev/null || true
+grep -q ' / ' /proc/mounts && log "root: $(awk '$2 == "/" { print $1, $3 }' /proc/mounts)"
+
+# QEMU user-mode networking (slirp): guest 10.0.2.15, gateway 10.0.2.2, its DNS forwarder 10.0.2.3
+ip link set lo up
+ip link set eth0 up
+ip addr add 10.0.2.15/24 dev eth0
+ip route add default via 10.0.2.2
+log "eth0: $(ip -4 -o addr show eth0 | awk '{ print $4 }')"
+
+# The inner Docker's disk (start-vm.sh attaches it as virtio-blk, serial p9m-docker): mounted over the share's
+# /var/lib/docker, so the guest never sees the image file itself. Before it goes on, the share's claude_secrets folder
+# (in the docker_data volume, beside the image file) is held on a temporary mount point; it then goes on the inner
+# Docker's volumes/claude_secrets, so the secrets volume lives in docker_data's folder and never in the disk image
+dev=
+for b in /sys/block/vd*; do
+  [ "$(cat "$b/serial" 2>/dev/null)" = p9m-docker ] && dev=/dev/${b##*/}
+done
+if [ -z "$dev" ]; then
+  fatal "no inner Docker disk (virtio-blk serial p9m-docker)"
+elif ! { mkdir -p /var/lib/docker/claude_secrets /run/p9m-secrets \
+         && mount --bind /var/lib/docker/claude_secrets /run/p9m-secrets; }; then
+  fatal "could not hold docker_data's claude_secrets folder"
+elif ! mount -t ext4 -o discard,nodev,nosuid "$dev" /var/lib/docker; then
+  fatal "could not mount $dev on /var/lib/docker"
+else
+  log "/var/lib/docker: $dev (ext4)"
+  if mkdir -p /var/lib/docker/volumes/claude_secrets \
+     && mount --bind /run/p9m-secrets /var/lib/docker/volumes/claude_secrets; then
+    log "/var/lib/docker/volumes/claude_secrets: docker_data's claude_secrets folder"
+  else
+    # dockerd would make the secrets volume on the disk image instead
+    fatal "could not mount docker_data's claude_secrets folder on /var/lib/docker/volumes/claude_secrets"
+  fi
+fi
+umount /run/p9m-secrets 2>/dev/null && rmdir /run/p9m-secrets
+
+name=$(tr -d '[:space:]' < /etc/instance/name 2>/dev/null)
+[ -n "$name" ] && hostname "$name"
+exit 0

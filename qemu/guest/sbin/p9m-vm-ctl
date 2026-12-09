@@ -1,0 +1,18 @@
+#!/bin/sh
+# The control port (virtio-serial "p9m.ctl"): start-vm.sh writes "poweroff" to it on docker stop. The guest kernel
+# has no ACPI power button handling without acpid; this needs nothing else. Host to guest only: the guest never
+# gets a command channel to the container.
+port=
+for p in /sys/class/virtio-ports/*; do
+  [ "$(cat "$p/name" 2>/dev/null)" = p9m.ctl ] && port=/dev/${p##*/}
+done
+[ -n "$port" ] || { echo "p9m-vm-ctl: no p9m.ctl port: docker stop will not shut the guest down cleanly"; exit 0; }
+while :; do
+  # EOF while start-vm.sh is not connected: wait and open the port again
+  while read -r cmd; do
+    case "$cmd" in
+      poweroff) echo "p9m-vm-ctl: poweroff requested"; poweroff; exit 0 ;;
+    esac
+  done < "$port"
+  sleep 1
+done

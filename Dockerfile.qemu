@@ -1,0 +1,64 @@
+# QEMU/KVM guest in an ordinary, unprivileged container: the -kata image booted as a VM.
+#
+# The container gets /dev/kvm and nothing else (no --privileged, no added capabilities). Inside it:
+# - virtiofsd shares /vm/rootfs (the -kata image's files, plus the sandbox's volumes and bind mounts mounted under
+#   it) into the guest as its root filesystem, with the xattr mapping and capability limits the Kata runtime uses;
+# - QEMU boots the Kata guest kernel with that root, user-mode networking (slirp: no tap, no NET_ADMIN), the inner
+#   Docker's data on an ext4 disk image in the docker_data volume, and a virtio-serial control port;
+# - p9m-vm-exec runs a command in the guest (docker exec lands next to QEMU, not in the guest).
+#
+#   docker build -f Dockerfile.kata -t foxglove:kata .
+#   docker build -f Dockerfile.qemu --build-arg KATA_IMAGE=foxglove:kata -t foxglove:qemu .
+#
+# See USAGE.md for how to run it.
+
+# The -kata image of the same version (built in the same workflow run); required
+ARG KATA_IMAGE
+ARG KATA_VERSION=4.3.1
+# sha256 of kata-static-${KATA_VERSION}-amd64.tar.zst, as GitHub lists it for the release asset
+ARG KATA_SHA256=1463a2b86845f4d3d8e87f2f764ec59856fc0fee3520967a79ade32762be2e97
+
+# The Kata guest kernel: everything the guest needs (virtiofs, virtio-blk, ext4, overlayfs, netfilter for the inner
+# dockerd) is built in, so no initramfs and no modules
+FROM alpine:3.22 AS kernel
+ARG KATA_VERSION
+ARG KATA_SHA256
+RUN apk add --no-cache curl tar zstd \
+ && curl -fsSL -o /kata.tar.zst \
+      "https://github.com/kata-containers/kata-containers/releases/download/${KATA_VERSION}/kata-static-${KATA_VERSION}-amd64.tar.zst" \
+ && echo "${KATA_SHA256}  /kata.tar.zst" | sha256sum -c - \
+ && mkdir /x && tar --zstd -xf /kata.tar.zst -C /x ./opt/kata/share/kata-containers/ \
+ && cp -L /x/opt/kata/share/kata-containers/vmlinuz.container /vmlinuz \
+ && rm -rf /x /kata.tar.zst
+
+FROM ${KATA_IMAGE} AS sandbox
+
+FROM alpine:3.22
+# QEMU drops to the unprivileged user qemu once its devices are open (-run-with user=qemu): the guest-facing device
+# emulation does not run as root. virtiofsd stays root in the container: it writes files as the guest's uids
+RUN apk add --no-cache qemu-system-x86_64 virtiofsd socat su-exec openssh-client openssh-keygen e2fsprogs e2fsprogs-extra \
+ && test -f /usr/share/qemu/bios-256k.bin \
+ && { getent group qemu >/dev/null || addgroup -S qemu; } \
+ && { getent passwd qemu >/dev/null || adduser -S -D -H -G qemu qemu; }
+
+COPY --from=kernel /vmlinuz /vm/vmlinuz
+# The guest's root: the -kata image as it is, plus a busybox init, the scripts it runs and the exec Match block for
+# its sshd (qemu/guest/). foxglove's sshd_config has no Include of its own: the guest's copy gets one, last, so the
+# Match block applies after the global settings
+COPY --from=sandbox / /vm/rootfs/
+COPY --chmod=755 qemu/guest/sbin/ /vm/rootfs/sbin/
+COPY qemu/guest/etc/inittab /vm/rootfs/etc/inittab
+COPY qemu/guest/etc/ssh/sshd_config.d/ /vm/rootfs/etc/ssh/sshd_config.d/
+RUN ln -sf /bin/busybox /vm/rootfs/sbin/init \
+ && printf '127.0.0.1 localhost\n::1 localhost\n' > /vm/rootfs/etc/hosts \
+ && printf '\nInclude /etc/ssh/sshd_config.d/*.conf\n' >> /vm/rootfs/etc/ssh/sshd_config \
+ && chmod 644 /vm/rootfs/etc/ssh/sshd_config.d/*.conf
+
+COPY --chmod=755 qemu/start-vm.sh /usr/local/bin/start-vm.sh
+COPY --chmod=755 qemu/p9m-vm-exec /usr/local/bin/p9m-vm-exec
+
+ENV VM_OVERHEAD_MB=320 VM_DOCKER_DISK_MB=20480
+
+# QEMU gets SIGTERM's grace to power the guest down (dockerd and its containers stop cleanly)
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/start-vm.sh"]
