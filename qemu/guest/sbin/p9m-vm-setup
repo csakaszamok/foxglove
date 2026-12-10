@@ -11,6 +11,10 @@ mountpoint -q /sys || mount -t sysfs sysfs /sys
 mountpoint -q /dev || mount -t devtmpfs devtmpfs /dev
 mkdir -p /dev/pts /dev/shm
 mount -t devpts -o gid=5,mode=620,ptmxmode=666 devpts /dev/pts
+# What a container runtime links in /dev and the programs rely on: supervisord's stdout_logfile=/dev/stdout. devtmpfs
+# has no such links, and opening a missing /dev/stdout would make a regular file that swallows the programs' output
+[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd
+for n in 0:stdin 1:stdout 2:stderr; do [ -e "/dev/${n#*:}" ] || ln -s "/proc/self/fd/${n%%:*}" "/dev/${n#*:}"; done
 mount -t tmpfs -o mode=1777,nosuid,nodev shm /dev/shm
 # In guest memory, not on the share: sockets and pid files (supervisord's in /tmp, dockerd's in /run) must not
 # outlive a stop, and nothing written here reaches the host
