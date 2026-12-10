@@ -4,6 +4,7 @@
 #
 # Environment:
 #   FRP_SERVER_ADDR FRP_SERVER_PORT FRP_TOKEN BASE_DOMAIN  passed into the guest, as in the other variants
+#   SLEEP_PRUNE PRUNE_TIMEOUT  passed into the guest too: prune-on-stop reads them (SLEEP_PRUNE=off turns the prune off)
 #   DNS_SERVER         the guest's resolver (default 10.0.2.3: QEMU's forwarder to the container's own resolver)
 #   VM_MEMORY_MB       guest RAM (default: the container's memory limit less VM_OVERHEAD_MB, else 2048)
 #   VM_OVERHEAD_MB     what QEMU and virtiofsd need beside the guest (default 320)
@@ -68,7 +69,7 @@ put() { # put SRC DST MODE: SRC (in /run/p9m) replaces DST
 # Written on every start, so a changed token or domain reaches the guest. On the share: guest root can read it, and
 # has the same values in its own environment anyway
 umask 077
-for v in FRP_SERVER_ADDR FRP_SERVER_PORT FRP_TOKEN BASE_DOMAIN; do
+for v in FRP_SERVER_ADDR FRP_SERVER_PORT FRP_TOKEN BASE_DOMAIN SLEEP_PRUNE PRUNE_TIMEOUT; do
   eval "val=\${$v:-}"
   printf "%s='%s'\n" "$v" "$(printf %s "$val" | sed "s/'/'\\''/g")"
 done > "$RUN/new.env"

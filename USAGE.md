@@ -34,7 +34,7 @@ docker run -d --runtime=sysbox-runc \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.1-sysbox
+  ghcr.io/csakaszamok/foxglove:0.13.2-sysbox
 ```
 
 **DinD variant (development / Windows):**
@@ -47,7 +47,7 @@ docker run -d --privileged \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.1-dind
+  ghcr.io/csakaszamok/foxglove:0.13.2-dind
 ```
 
 **Kata variant (Kata Containers guest):**
@@ -66,7 +66,7 @@ docker run -d --runtime kata \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.1-kata
+  ghcr.io/csakaszamok/foxglove:0.13.2-kata
 ```
 
 `DNS_SERVER` is the IP of a DNS server the guest can reach (for example a CoreDNS container on the same network;
@@ -83,13 +83,13 @@ these a sandbox's root can plant device nodes and setuid-root files on host volu
 
 **QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
 ```sh
-docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 40   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.13.1-qemu
+docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 180   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.13.2-qemu
 ```
 
 The container runs QEMU and virtiofsd; the sandbox (dockerd, frpc, sshd) runs in the guest. Everything the other
 variants mount at a path goes under `/vm/rootfs` here (`/vm/rootfs/etc/instance/name`, `/vm/rootfs/var/lib/docker`,
 `/vm/rootfs/etc/ssh/host-keys`, ...). Without `/dev/kvm` the container exits at once with an error: there is no
-software fallback. `--stop-timeout 40` gives the guest time to stop dockerd and its containers on `docker stop`.
+software fallback. `--stop-timeout 180` gives the guest time to stop dockerd and its containers on `docker stop`.
 
 - **Memory and CPUs:** the guest gets the container's memory limit less `VM_OVERHEAD_MB` (default 320, for QEMU and
   virtiofsd), and as many vCPUs as the CPU quota rounded up. `docker update` takes effect at the next start.
@@ -168,6 +168,14 @@ dashboard) away from the ports the apps publish.
 | `BASE_DOMAIN` | yes | `example.com` | base domain for generated subdomains |
 | `VM_OVERHEAD_MB` | no (QEMU) | `320` | memory kept for QEMU and virtiofsd; the guest gets the rest of the container's limit |
 | `VM_DOCKER_DISK_MB` | no (QEMU) | `20480` | size of the inner Docker's disk in MiB; grown on a start where larger, never shrunk |
+
+---
+
+## Stopping a sandbox
+
+On stop the inner Docker's dangling images and build cache are removed (images in use and tagged images stay), which
+can take up to 90 s, so give `docker stop` a longer grace period: `-t 120` (`stop_grace_period: 2m`), and `-t 180`
+(`3m`) for the `-qemu` variant, which also runs `fstrim` on its disk. Set `SLEEP_PRUNE=off` to skip the prune.
 
 ---
 

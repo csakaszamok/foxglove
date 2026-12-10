@@ -1,10 +1,15 @@
 #!/bin/sh
-# init's shutdown step: supervisord stops dockerd (which stops the inner containers) before init kills the rest
+# init's shutdown step: supervisord stops dockerd (which stops the inner containers) before init kills the rest.
+# prune-on-stop runs first and may take up to 95 s, so wait up to 150 s; the guest is never killed mid-write by a
+# shorter wait. Then fstrim hands the freed blocks back to the host's sparse disk image.
 pid=$(cat /tmp/supervisord.pid 2>/dev/null)
 if [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; then
   echo "p9m-vm-stop: stopping supervisord ($pid)"
   i=0
-  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 40 ]; do sleep 0.5; i=$((i + 1)); done
+  while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 300 ]; do sleep 0.5; i=$((i + 1)); done
 fi
+# A failure here is only logged: the shutdown goes on
+out=$(fstrim -v /var/lib/docker 2>&1) || true
+echo "p9m-vm-stop: fstrim: $(printf %s "$out" | tr '\n' ' ')"
 sync
 exit 0

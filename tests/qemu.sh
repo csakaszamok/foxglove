@@ -374,6 +374,55 @@ else
   fail "no boot after an interrupted grow"; docker logs --tail 100 "$NAME"
 fi
 
+# --- 16. Sleep prunes in the guest and fstrim shrinks the disk image; the disk mounts clean at the next boot ---------
+# A dangling image a container uses (must stay), an unused one and a build cache stage (must go), 100 MB of random
+# data each so that the host file's allocation visibly drops
+if gssh true 2>/dev/null; then
+  mk() { # untagged build of 100 MB of random data: prints the image id
+    gssh "printf 'FROM alpine:3.22\nRUN head -c 100000000 /dev/urandom > /blob && echo $1 > /marker\n' | docker build -q -" | tail -1
+  }
+  dang=$(mk used)
+  gssh "docker run -d --name keep $dang sleep 1d" >/dev/null
+  mk unused >/dev/null
+  gssh "printf 'FROM alpine:3.22 AS junk\nRUN head -c 100000000 /dev/urandom > /junk\nFROM alpine:3.22\nRUN true\n' | docker build -q --target junk -" >/dev/null
+  gssh sync
+  sleep 2
+  du_before=$(img 'du -k /x/p9m-docker.img | cut -f1')
+  measure "sleep prune: p9m-docker.img allocated $((${du_before:-0} / 1024)) MiB before the stop"
+  ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  t=$(now)
+  docker stop -t 180 "$NAME" >/dev/null
+  measure "sleep prune: docker stop took $(since "$t") s"
+  log=$(docker logs --since "$ts" "$NAME" 2>&1 | tr -d '\r')
+  echo "$log" | grep -E '\[p9m-prune\]|p9m-vm-stop' | sed 's/^/      /'
+  freed=$(echo "$log" | sed -n 's/^.*\[p9m-prune\] freed \([0-9.]*\)\([kKMG]*B\).*$/\1 \2/p' | tail -1)
+  [ -n "$freed" ] && pass "the stop logs [p9m-prune] freed ${freed}" || fail "no [p9m-prune] freed line"
+  echo "$log" | grep -q 'p9m-vm-stop: fstrim:' && pass "the stop logs p9m-vm-stop: fstrim:" || fail "no p9m-vm-stop: fstrim: line"
+  du_after=$(img 'du -k /x/p9m-docker.img | cut -f1')
+  freed_k=$(echo "$freed" | awk '{ u = $2; m = (u == "GB" ? 1048576 : u == "MB" ? 1024 : (u == "kB" || u == "KB") ? 1 : 1 / 1024); printf "%.0f", $1 * m }')
+  measure "sleep prune: p9m-docker.img allocated $((${du_after:-0} / 1024)) MiB after the stop, freed ${freed_k:-0} KiB"
+  [ -n "$du_before" ] && [ -n "$du_after" ] && [ "${freed_k:-0}" -gt 0 ] && [ $((du_before - du_after)) -ge $((freed_k / 2)) ] \
+    && pass "fstrim returned at least half of what the prune freed to the host ($((du_before - du_after)) KiB of ${freed_k})" \
+    || fail "disk image allocation $du_before -> $du_after KiB, prune freed ${freed_k:-?} KiB"
+  # unmounted by the guest: a read-only check finds nothing to fix
+  fsck=$(img 'e2fsck -fn /x/p9m-docker.img 2>&1'); rc=$?
+  echo "$fsck" | tail -2
+  [ "$rc" = 0 ] && pass "e2fsck: the inner disk is clean after the stop" || fail "e2fsck after the stop: $rc"
+  docker start "$NAME" >/dev/null
+  if wait_online tcp "$NAME.ssh" 180; then
+    wait_guest
+    if gssh 'dmesg | grep -i "recovering journal"' >/dev/null 2>&1; then fail "the guest replayed the journal at boot"
+    else pass "the guest mounted the inner disk without a journal replay"; fi
+    gssh "docker image inspect $dang >/dev/null && docker start keep >/dev/null && docker inspect -f '{{.State.Running}}' keep" 2>&1 | grep -q true \
+      && pass "the dangling image the container uses is there, the container starts" || fail "the used dangling image is gone"
+    gssh 'docker image inspect test-built >/dev/null' && pass "the tagged image is still there" || fail "the tagged image was removed"
+  else
+    fail "no boot after the sleep prune"; docker logs --tail 100 "$NAME"
+  fi
+else
+  fail "the guest is not reachable for the sleep prune test"
+fi
+
 echo "--- last container log lines"
 docker logs --tail 40 "$NAME" 2>&1
 echo
