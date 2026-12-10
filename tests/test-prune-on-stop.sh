@@ -206,7 +206,8 @@ if ready_fox "$FOX"; then
     t0=$(date +%s)
     docker stop -t 120 "$FOX" >/dev/null
     dt=$(( $(date +%s) - t0 ))
-    docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] failed: '         && pass "timeout: log has [p9m-prune] failed:" || fail "timeout: no [p9m-prune] failed: line"
+    docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] failed: timed out' \
+        && pass "timeout: log has [p9m-prune] failed: timed out" || fail "timeout: no [p9m-prune] failed: timed out line"
     docker logs "$FOX" 2>&1 | grep '\[p9m-prune\]' | sed 's/^/      /'
     [ "$dt" -lt 60 ] && pass "timeout: stop went on, took ${dt}s" || fail "timeout: stop took ${dt}s"
 fi

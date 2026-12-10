@@ -63,7 +63,8 @@ prune() {
     fi
 
     start=$(date +%s)
-    before=$(timeout "$DF_TIMEOUT" docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null)         || { log "failed: docker system df"; return 0; }
+    before=$(timeout "$DF_TIMEOUT" docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null) \
+        || { log "failed: docker system df"; return 0; }
 
     # what is left of the budget, minus the time reserved for the last df
     left=$((TOTAL_BUDGET - ($(date +%s) - start) - 3 - DF_TIMEOUT - DF_TIMEOUT))
@@ -83,7 +84,8 @@ prune() {
         return 0
     fi
 
-    after=$(timeout "$DF_TIMEOUT" docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null)         || { log "failed: docker system df"; return 0; }
+    after=$(timeout "$DF_TIMEOUT" docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null) \
+        || { log "failed: docker system df"; return 0; }
 
     img=$(( $(df_bytes "$before" Images) - $(df_bytes "$after" Images) ))
     bc=$(( $(df_bytes "$before" "Build Cache") - $(df_bytes "$after" "Build Cache") ))
