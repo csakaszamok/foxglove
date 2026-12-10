@@ -168,6 +168,8 @@ dashboard) away from the ports the apps publish.
 | `BASE_DOMAIN` | yes | `example.com` | base domain for generated subdomains |
 | `VM_OVERHEAD_MB` | no (QEMU) | `320` | memory kept for QEMU and virtiofsd; the guest gets the rest of the container's limit |
 | `VM_DOCKER_DISK_MB` | no (QEMU) | `20480` | size of the inner Docker's disk in MiB; grown on a start where larger, never shrunk |
+| `SLEEP_PRUNE` | no | `off` | `off` skips the prune on stop; unset or anything else removes the inner Docker's dangling images and build cache when the sandbox stops (a `[p9m-prune]` line in the container log) |
+| `PRUNE_TIMEOUT` | no | `90` | most seconds the prune may take (the whole stop path has a 95 s deadline) |
 
 ---
 
