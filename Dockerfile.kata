@@ -38,6 +38,7 @@ COPY sshd_config /etc/ssh/sshd_config
 
 RUN sed -i 's/\r//' \
     /usr/local/bin/entrypoint.sh \
+    /usr/local/bin/prune-on-stop.sh \
     /usr/local/bin/wait-for-docker.sh \
     /usr/local/bin/frpc-reload.sh \
     /usr/local/bin/cleanup-stale-docker.sh \

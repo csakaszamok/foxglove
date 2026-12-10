@@ -136,7 +136,10 @@ FOX=$P-off
 new_fox off -e SLEEP_PRUNE=off
 if ready_fox "$FOX"; then
     dang=$(untagged "$FOX" offcase)
+    t0=$(date +%s)
     docker stop -t 120 "$FOX" >/dev/null
+    dt=$(( $(date +%s) - t0 ))
+    [ "$dt" -lt 15 ] && pass "SLEEP_PRUNE=off: stop took ${dt}s (< 15s)" || fail "SLEEP_PRUNE=off: stop took ${dt}s (want < 15s)"
     docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] off$' \
         && pass "SLEEP_PRUNE=off: log has [p9m-prune] off" || fail "SLEEP_PRUNE=off: no [p9m-prune] off line"
     docker start "$FOX" >/dev/null
@@ -150,20 +153,28 @@ fi
 
 # ---- 3. stopped before dockerd answers ----
 echo "==> stop right after start"
-FOX=$P-boot
-new_fox boot
-# let supervisord start its programs, but stop before dockerd answers
-wait_for 10 docker exec "$FOX" sh -c 'ps | grep -q "[p]rune-on-stop"'
-if inner_up "$FOX"; then
-    fail "boot stop: dockerd already answered, test is inconclusive"
-else
+# Stop as soon as supervisord has started prune-on-stop, before dockerd answers.
+# On a fast host dockerd can win the race; then try again with a fresh sandbox.
+booted=
+for attempt in 1 2 3; do
+    FOX=$P-boot$attempt
+    new_fox boot$attempt
+    if ! wait_for 10 docker exec "$FOX" sh -c 'ps | grep -q "[p]rune-on-stop"'; then
+        fail "boot stop: the prune-on-stop process never appeared"
+        booted=failed
+        break
+    fi
     t0=$(date +%s)
     docker stop -t 120 "$FOX" >/dev/null
     dt=$(( $(date +%s) - t0 ))
-    docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] skipped: docker not running$' \
-        && pass "boot stop: log has skipped: docker not running" || fail "boot stop: no 'skipped: docker not running' line"
-    [ "$dt" -lt 15 ] && pass "boot stop: stop took ${dt}s (< 15s)" || fail "boot stop: stop took ${dt}s (want < 15s)"
-fi
+    if docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] skipped: docker not running$'; then
+        pass "boot stop: log has skipped: docker not running"
+        [ "$dt" -lt 15 ] && pass "boot stop: stop took ${dt}s (< 15s)" || fail "boot stop: stop took ${dt}s (want < 15s)"
+        booted=yes
+        break
+    fi
+done
+[ -z "$booted" ] && fail "boot stop: dockerd answered before the stop in all attempts, test is inconclusive"
 
 # ---- 4. stop during a running docker build ----
 echo "==> stop while a docker build runs"
@@ -181,6 +192,23 @@ if ready_fox "$FOX"; then
     else
         fail "build stop: the slow build did not start"
     fi
+fi
+
+# ---- 5. the prune runs out of time ----
+echo "==> stop with a prune that times out"
+FOX=$P-slow
+new_fox slow -e PRUNE_TIMEOUT=1
+if ready_fox "$FOX"; then
+    # make `docker image prune` slow, so that the 1 s limit is hit for sure
+    docker exec "$FOX" sh -c 'b=$(command -v docker); mv "$b" "$b.real"
+        printf "#!/bin/sh\n[ \"\$1 \$2\" = \"image prune\" ] && sleep 30\nexec %s.real \"\$@\"\n" "$b" > "$b"
+        chmod +x "$b"'
+    t0=$(date +%s)
+    docker stop -t 120 "$FOX" >/dev/null
+    dt=$(( $(date +%s) - t0 ))
+    docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] failed: '         && pass "timeout: log has [p9m-prune] failed:" || fail "timeout: no [p9m-prune] failed: line"
+    docker logs "$FOX" 2>&1 | grep '\[p9m-prune\]' | sed 's/^/      /'
+    [ "$dt" -lt 60 ] && pass "timeout: stop went on, took ${dt}s" || fail "timeout: stop took ${dt}s"
 fi
 
 echo "Results: $PASS passed, $FAIL failed"

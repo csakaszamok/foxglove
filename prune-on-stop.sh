@@ -9,11 +9,20 @@
 # Log line (one per stop): [p9m-prune] freed <human> (images <human>, build cache <human>)
 #                          [p9m-prune] off | skipped: <reason> | failed: <reason>
 
+# First thing: a TERM that arrives while the script is still starting up is
+# remembered and handled once everything below is defined.
+early=
+trap 'early=1' TERM INT
+
+# The whole TERM path (docker info, df, prune, df) must end before supervisord's
+# stopwaitsecs (100) would SIGKILL it. The prune gets what is left of this.
+TOTAL_BUDGET=95
 PRUNE_TIMEOUT=${PRUNE_TIMEOUT:-90}
+DF_TIMEOUT=5
 
 log() { echo "[p9m-prune] $*"; }
 
-# df_reclaimable <type>: the Reclaimable size of one `docker system df` row, in bytes
+# df_bytes <rows> <type>: the Reclaimable size of one `docker system df` row, in bytes
 df_bytes() {
     printf '%s\n' "$1" | awk -F'|' -v t="$2" '
         $1 == t {
@@ -38,7 +47,7 @@ human() {
         if (b < 0) b = 0
         split("B kB MB GB TB PB", u, " ")
         i = 1
-        while (b >= 1000 && i < 6) { b /= 1000; i++ }
+        while (i < 6 && sprintf("%.4g", b) + 0 >= 1000) { b /= 1000; i++ }
         if (i == 1) printf "%dB\n", b; else printf "%.4g%s\n", b, u[i]
     }'
 }
@@ -53,21 +62,28 @@ prune() {
         return 0
     fi
 
-    before=$(timeout 10 docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null) \
-        || { log "failed: docker system df"; return 0; }
+    start=$(date +%s)
+    before=$(timeout "$DF_TIMEOUT" docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null)         || { log "failed: docker system df"; return 0; }
 
-    timeout "$PRUNE_TIMEOUT" sh -c 'docker image prune -f && docker builder prune -af' >/dev/null 2>&1
+    # what is left of the budget, minus the time reserved for the last df
+    left=$((TOTAL_BUDGET - ($(date +%s) - start) - 3 - DF_TIMEOUT - DF_TIMEOUT))
+    [ "$left" -gt "$PRUNE_TIMEOUT" ] && left=$PRUNE_TIMEOUT
+    if [ "$left" -lt 1 ]; then
+        log "failed: no time left"
+        return 0
+    fi
+
+    timeout "$left" sh -c 'docker image prune -f && docker builder prune -af' >/dev/null 2>&1
     rc=$?
     if [ "$rc" -eq 124 ] || [ "$rc" -eq 143 ]; then
-        log "failed: timed out after ${PRUNE_TIMEOUT}s"
+        log "failed: timed out after ${left}s"
         return 0
     elif [ "$rc" -ne 0 ]; then
         log "failed: prune exited with status $rc"
         return 0
     fi
 
-    after=$(timeout 10 docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null) \
-        || { log "failed: docker system df"; return 0; }
+    after=$(timeout "$DF_TIMEOUT" docker system df --format '{{.Type}}|{{.Reclaimable}}' 2>/dev/null)         || { log "failed: docker system df"; return 0; }
 
     img=$(( $(df_bytes "$before" Images) - $(df_bytes "$after" Images) ))
     bc=$(( $(df_bytes "$before" "Build Cache") - $(df_bytes "$after" "Build Cache") ))
@@ -82,6 +98,7 @@ on_term() {
     exit 0
 }
 trap on_term TERM INT
+[ -n "$early" ] && on_term
 
 # `wait` returns as soon as a trapped signal arrives; a foreground sleep would not
 while :; do
