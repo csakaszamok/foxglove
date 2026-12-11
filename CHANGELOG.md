@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.13.2
+
+### Added
+- When a sandbox stops, its inner Docker removes dangling images (`docker image prune -f`, never `-a`) and build
+  cache (`docker builder prune -af`) and nothing else: the program `prune-on-stop` runs under supervisord, within one
+  95 s deadline (the prune itself gets at most 90 s, `PRUNE_TIMEOUT`), and logs one line: `[p9m-prune] freed <size>
+  (images <size>, build cache <size>)`, or `off`, `skipped: <reason>` (for example `docker not running`) or `failed:
+  <reason>`. Past the deadline, or on any error, the stop goes on as before.
+- `SLEEP_PRUNE=off` turns it off (unset or anything else means on).
+- `-qemu`: the same prune runs inside the guest, then `p9m-vm-stop` runs `fstrim -v /var/lib/docker`, which hands
+  the freed blocks back to the sparse `p9m-docker.img` on the host (the log line is `p9m-vm-stop: fstrim: ...`; a
+  failure is logged and never stops the shutdown). `start-vm.sh` passes `SLEEP_PRUNE` and `PRUNE_TIMEOUT` into the guest.
+- `-qemu`: at the end of the stop `p9m-vm-stop` unmounts the inner `claude_secrets` bind and `/var/lib/docker` (or
+  remounts it read-only), so the next start mounts the inner disk without a journal replay.
+
+### Fixed
+- `-qemu`: the guest links `/dev/stdout`, `/dev/stderr`, `/dev/stdin` and `/dev/fd`, so the output of supervisord's
+  programs (dockerd, frpc, sshd, the prune) reaches the container log, as in the other variants; it was lost before.
+
+### Changed
+- A stop can take up to 90 s longer: give `docker stop` `-t 120` (`-t 180` for `-qemu`), or `stop_grace_period: 2m`
+  (`3m` for `-qemu`). `p9m-vm-stop` waits up to 150 s for supervisord (it was 20 s), so the guest is not powered
+  off in the middle of the prune. With `SLEEP_PRUNE=off` the stop is as fast as before.
+
+
 ## 0.13.1
 
 ### Added

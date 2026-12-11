@@ -84,7 +84,7 @@ wait_guest() { # until ssh through frps, p9m-vm-exec and the inner dockerd answe
 }
 run_sandbox() { # inner disk size in MiB; only --device /dev/kvm, as a p9m sandbox gets it
   docker run -d --name "$NAME" --network "$P-net" --device /dev/kvm \
-    --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --stop-timeout 40 \
+    --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --stop-timeout 180 \
     -e FRP_SERVER_ADDR="$P-frps" -e FRP_SERVER_PORT=65000 -e FRP_TOKEN=test-token -e BASE_DOMAIN=lvh.me \
     -e VM_DOCKER_DISK_MB="$1" \
     -v "$W/name:/vm/rootfs/etc/instance/name:ro" \
@@ -224,7 +224,7 @@ measure "processes in the container: $(docker exec "$NAME" ps -o rss,comm | awk 
 # --- 11. Sleep and wake: docker stop powers the guest off, docker start boots it again -------------------------------
 for c in $(seq 1 "$CYCLES"); do
   t=$(now)
-  docker stop -t 40 "$NAME" >/dev/null
+  docker stop -t 180 "$NAME" >/dev/null
   stop=$(since "$t")
   code=$(docker inspect -f '{{.State.ExitCode}}' "$NAME")
   measure "cycle $c: docker stop took $stop s (exit $code)"
@@ -291,7 +291,7 @@ wait_exit() { # container stopped by itself within $1 s
 }
 orig=$(csum)
 vexec -- sh -c 'ln -sfn /usr/local/bin/start-vm.sh /etc/p9m-vm.env && ln -sfn /etc/passwd /etc/ssh/p9m-exec.pub'
-docker stop -t 40 "$NAME" >/dev/null
+docker stop -t 180 "$NAME" >/dev/null
 docker start "$NAME" >/dev/null
 if wait_online tcp "$NAME.ssh" 180; then
   wait_guest
@@ -305,7 +305,7 @@ else
   fail "no boot after the guest planted symlinks"; docker logs --tail 60 "$NAME"
 fi
 
-docker stop -t 40 "$NAME" >/dev/null
+docker stop -t 180 "$NAME" >/dev/null
 vol 'mv /x/p9m-docker.img /x/p9m-docker.img.real && ln -s /usr/local/bin/start-vm.sh /x/p9m-docker.img'
 docker start "$NAME" >/dev/null
 wait_exit 30
@@ -330,7 +330,7 @@ if wait_exit 120; then
     && pass "without docker_data's claude_secrets folder the guest logs FATAL and powers off" \
     || fail "secrets folder setup failure: $(echo "$out" | tail -8 | tr -d "\r" | tr "\n" "|")"
 else
-  fail "the guest kept running without docker_data's claude_secrets folder"; docker stop -t 40 "$NAME" >/dev/null
+  fail "the guest kept running without docker_data's claude_secrets folder"; docker stop -t 180 "$NAME" >/dev/null
 fi
 vol 'rm /x/claude_secrets && mv /x/claude_secrets.real /x/claude_secrets'
 docker start "$NAME" >/dev/null
@@ -340,7 +340,7 @@ wait_online tcp "$NAME.ssh" 180 && wait_guest || { fail "no boot after the secre
 df_mb() { vexec -- df -m /var/lib/docker | awk 'NR == 2 { print $2 }'; }
 before=$(df_mb)
 sum=$(vexec -- sh -c 'head -c 100000000 /dev/urandom > /var/lib/docker/growth-test && sync && md5sum /var/lib/docker/growth-test' | awk '{ print $1 }')
-docker stop -t 40 "$NAME" >/dev/null && docker rm "$NAME" >/dev/null
+docker stop -t 180 "$NAME" >/dev/null && docker rm "$NAME" >/dev/null
 t=$(now)
 run_sandbox 4096
 if wait_online tcp "$NAME.ssh" 180; then
@@ -358,7 +358,7 @@ else
 fi
 
 # --- 15. An interrupted grow (file longer than its filesystem) is finished at the next start -----------------------
-docker stop -t 40 "$NAME" >/dev/null
+docker stop -t 180 "$NAME" >/dev/null
 vol 'truncate -s 5120M /x/p9m-docker.img'
 docker start "$NAME" >/dev/null
 if wait_online tcp "$NAME.ssh" 180; then
@@ -372,6 +372,58 @@ if wait_online tcp "$NAME.ssh" 180; then
     || fail "interrupted grow: df $after5 MiB, md5 $sum -> $sum3"
 else
   fail "no boot after an interrupted grow"; docker logs --tail 100 "$NAME"
+fi
+
+# --- 16. Sleep prunes in the guest and fstrim shrinks the disk image; the disk mounts clean at the next boot ---------
+# A dangling image a container uses (must stay), an unused one and a build cache stage (must go), 100 MB of random
+# data each so that the host file's allocation visibly drops
+if gssh true 2>/dev/null; then
+  mk() { # untagged build of 100 MB of random data: prints the image id
+    gssh "printf 'FROM alpine:3.22\nRUN head -c 100000000 /dev/urandom > /blob && echo $1 > /marker\n' | docker build -q -" | tail -1
+  }
+  dang=$(mk used)
+  gssh "docker run -d --name keep $dang sleep 1d" >/dev/null
+  mk unused >/dev/null
+  gssh "printf 'FROM alpine:3.22 AS junk\nRUN head -c 100000000 /dev/urandom > /junk\nFROM alpine:3.22\nRUN true\n' | docker build -q --target junk -" >/dev/null
+  gssh sync
+  sleep 2
+  du_before=$(img 'du -k /x/p9m-docker.img | cut -f1')
+  measure "sleep prune: p9m-docker.img allocated $((${du_before:-0} / 1024)) MiB before the stop"
+  ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  t=$(now)
+  docker stop -t 180 "$NAME" >/dev/null
+  measure "sleep prune: docker stop took $(since "$t") s"
+  log=$(docker logs --since "$ts" "$NAME" 2>&1 | tr -d '\r')
+  echo "$log" | grep -E '\[p9m-prune\]|p9m-vm-stop' | sed 's/^/      /'
+  freed=$(echo "$log" | sed -n 's/^.*\[p9m-prune\] freed \([0-9.]*\)\([kKMG]*B\).*$/\1 \2/p' | tail -1)
+  [ -n "$freed" ] && pass "the stop logs [p9m-prune] freed ${freed}" || fail "no [p9m-prune] freed line"
+  echo "$log" | grep -q 'p9m-vm-stop: fstrim: .*trimmed' && pass "the stop logs p9m-vm-stop: fstrim: ... trimmed" || fail "no p9m-vm-stop: fstrim: ... trimmed line"
+  echo "$log" | grep -q 'p9m-vm-stop: unmounted /var/lib/docker$' && pass "the guest unmounted the inner disk" || fail "the guest did not log unmounting /var/lib/docker"
+  du_after=$(img 'du -k /x/p9m-docker.img | cut -f1')
+  freed_k=$(echo "$freed" | awk '{ u = $2; m = (u == "GB" ? 1048576 : u == "MB" ? 1024 : (u == "kB" || u == "KB") ? 1 : 1 / 1024); printf "%.0f", $1 * m }')
+  measure "sleep prune: p9m-docker.img allocated $((${du_after:-0} / 1024)) MiB after the stop, freed ${freed_k:-0} KiB"
+  [ -n "$du_before" ] && [ -n "$du_after" ] && [ "${freed_k:-0}" -gt 0 ] && [ $((du_before - du_after)) -ge $((freed_k / 2)) ] \
+    && pass "fstrim returned at least half of what the prune freed to the host ($((du_before - du_after)) KiB of ${freed_k})" \
+    || fail "disk image allocation $du_before -> $du_after KiB, prune freed ${freed_k:-?} KiB"
+  # unmounted by the guest: a read-only check finds nothing to fix
+  feat=$(img 'dumpe2fs -h /x/p9m-docker.img 2>/dev/null | grep -i "^Filesystem features"')
+  case "$feat" in *needs_recovery*) fail "the stopped inner disk needs recovery: $feat" ;; *features*) pass "the stopped inner disk has no needs_recovery flag" ;; *) fail "no superblock features read" ;; esac
+  fsck=$(img 'e2fsck -fn /x/p9m-docker.img 2>&1'); rc=$?
+  echo "$fsck" | tail -2
+  [ "$rc" = 0 ] && pass "e2fsck: the inner disk is clean after the stop" || fail "e2fsck after the stop: $rc"
+  docker start "$NAME" >/dev/null
+  if wait_online tcp "$NAME.ssh" 180; then
+    wait_guest
+    if gssh 'dmesg | grep -E "EXT4-fs.*recovery complete"' >/dev/null 2>&1; then fail "the guest replayed the journal at boot"
+    else pass "the guest mounted the inner disk without a journal replay"; fi
+    gssh "docker image inspect $dang >/dev/null && docker start keep >/dev/null && docker inspect -f '{{.State.Running}}' keep" 2>&1 | grep -q true \
+      && pass "the dangling image the container uses is there, the container starts" || fail "the used dangling image is gone"
+    gssh 'docker image inspect test-built >/dev/null' && pass "the tagged image is still there" || fail "the tagged image was removed"
+  else
+    fail "no boot after the sleep prune"; docker logs --tail 100 "$NAME"
+  fi
+else
+  fail "the guest is not reachable for the sleep prune test"
 fi
 
 echo "--- last container log lines"

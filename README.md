@@ -6,10 +6,10 @@ Docker image that automatically exposes every inner container's published ports 
 
 | Tag | Base | Isolation | Requirement | Use case |
 |-----|------|-----------|-------------|----------|
-| `0.13.1-sysbox` | `alpine:3.22` | [Sysbox runtime](https://github.com/nestybox/sysbox) | Sysbox installed on host | **Recommended for production** |
-| `0.13.1-dind` | `docker:dind` | Docker-in-Docker | `--privileged` | Development, Windows, or hosts without Sysbox |
-| `0.13.1-kata` | `docker:dind` | [Kata Containers](https://katacontainers.io/) guest (own kernel) | KVM and a `kata` runtime in Docker; see USAGE | Hosts that run Kata instead of Sysbox |
-| `0.13.1-qemu` | `alpine:3.22` (the `-kata` image as its guest) | QEMU/KVM guest in an unprivileged container | `--device /dev/kvm` only; see USAGE | Hosts with KVM but no Sysbox or Kata, including Docker Desktop on Windows |
+| `0.13.2-sysbox` | `alpine:3.22` | [Sysbox runtime](https://github.com/nestybox/sysbox) | Sysbox installed on host | **Recommended for production** |
+| `0.13.2-dind` | `docker:dind` | Docker-in-Docker | `--privileged` | Development, Windows, or hosts without Sysbox |
+| `0.13.2-kata` | `docker:dind` | [Kata Containers](https://katacontainers.io/) guest (own kernel) | KVM and a `kata` runtime in Docker; see USAGE | Hosts that run Kata instead of Sysbox |
+| `0.13.2-qemu` | `alpine:3.22` (the `-kata` image as its guest) | QEMU/KVM guest in an unprivileged container | `--device /dev/kvm` only; see USAGE | Hosts with KVM but no Sysbox or Kata, including Docker Desktop on Windows |
 
 **Sysbox is the recommended variant** — it runs without `--privileged`, which is safer for production environments. The `-kata` variant also runs without `--privileged` (in its own VM; needs KVM and Kata). Use the `dind` variant on Windows or on Linux hosts where installing Sysbox is not an option.
 
@@ -30,7 +30,7 @@ Docker image that automatically exposes every inner container's published ports 
      -e FRP_TOKEN=your-secret-token \
      -e BASE_DOMAIN=example.com \
      -v $(pwd)/instance-name:/etc/instance/name:ro \
-     ghcr.io/csakaszamok/foxglove:0.13.1-sysbox
+     ghcr.io/csakaszamok/foxglove:0.13.2-sysbox
    ```
 
    **DinD (development / Windows):**
@@ -41,7 +41,7 @@ Docker image that automatically exposes every inner container's published ports 
      -e FRP_TOKEN=your-secret-token \
      -e BASE_DOMAIN=example.com \
      -v $(pwd)/instance-name:/etc/instance/name:ro \
-     ghcr.io/csakaszamok/foxglove:0.13.1-dind
+     ghcr.io/csakaszamok/foxglove:0.13.2-dind
    ```
 
 3. Start any container inside with a published port:

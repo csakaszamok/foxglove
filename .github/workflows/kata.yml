@@ -83,6 +83,12 @@ jobs:
       - name: Integration test under Kata
         run: IMAGE=foxglove:kata-ci bash tests/test-kata.sh
 
+      - name: Build the dind image
+        run: docker build -f Dockerfile.dind -t foxglove:dind-ci .
+
+      - name: Prune on stop (dind)
+        run: IMAGE=foxglove:dind-ci RUN_OPTS=--privileged bash tests/test-prune-on-stop.sh
+
       - name: Dump containers on failure
         if: failure()
         run: |
