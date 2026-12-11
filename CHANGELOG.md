@@ -12,6 +12,12 @@
 - `-qemu`: the same prune runs inside the guest, then `p9m-vm-stop` runs `fstrim -v /var/lib/docker`, which hands
   the freed blocks back to the sparse `p9m-docker.img` on the host (the log line is `p9m-vm-stop: fstrim: ...`; a
   failure is logged and never stops the shutdown). `start-vm.sh` passes `SLEEP_PRUNE` and `PRUNE_TIMEOUT` into the guest.
+- `-qemu`: at the end of the stop `p9m-vm-stop` unmounts the inner `claude_secrets` bind and `/var/lib/docker` (or
+  remounts it read-only), so the next start mounts the inner disk without a journal replay.
+
+### Fixed
+- `-qemu`: the guest links `/dev/stdout`, `/dev/stderr`, `/dev/stdin` and `/dev/fd`, so the output of supervisord's
+  programs (dockerd, frpc, sshd, the prune) reaches the container log, as in the other variants; it was lost before.
 
 ### Changed
 - A stop can take up to 90 s longer: give `docker stop` `-t 120` (`-t 180` for `-qemu`), or `stop_grace_period: 2m`
