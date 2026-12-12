@@ -7,6 +7,7 @@ ARG TARGETARCH=amd64
 
 # docker:dind ships openssh-client; --upgrade keeps it in step with openssh-server
 RUN apk add --no-cache --upgrade supervisor wget openssh-client openssh-server openssh-keygen bash \
+    curl git jq less ca-certificates ripgrep \
  && sed -i '/^root:/s|:[^:]*$|:/bin/bash|' /etc/passwd
 
 # Install frpc

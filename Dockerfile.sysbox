@@ -7,7 +7,8 @@ ARG TARGETARCH=amd64
 
 # docker package includes dockerd; docker compose (with buildx for build:) runs a stack inside, as in -dind;
 # supervisor runs multiple processes
-RUN apk add --no-cache docker docker-cli-compose docker-cli-buildx supervisor wget openssh-server openssh-keygen bash \
+RUN apk add --no-cache docker docker-cli-compose docker-cli-buildx supervisor wget openssh-client openssh-server openssh-keygen bash \
+    curl git jq less ca-certificates ripgrep \
  && sed -i '/^root:/s|:[^:]*$|:/bin/bash|' /etc/passwd
 
 # Install frpc
