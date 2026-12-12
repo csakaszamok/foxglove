@@ -6,6 +6,7 @@
 - `curl`, `git`, `jq`, `less`, `ca-certificates` and `ripgrep` (`rg`) in every variant (`-dind`, `-sysbox`, `-kata`,
   and so the `-qemu` guest): a shell or a coding agent in the sandbox had only busybox `wget`, and no `git`.
   `tests/test-tools.sh` checks they are there and run.
+- `-sysbox`: `openssh-client` (`ssh`, `scp`), as the other variants have: `git` over SSH needs it.
 
 
 ## 0.13.2
