@@ -89,6 +89,14 @@ jobs:
       - name: Prune on stop (dind)
         run: IMAGE=foxglove:dind-ci RUN_OPTS=--privileged bash tests/test-prune-on-stop.sh
 
+      # -qemu boots the -kata image as its guest, so these three cover every variant
+      - name: Build the sysbox image
+        run: docker build -f Dockerfile.sysbox -t foxglove:sysbox-ci .
+
+      - name: Everyday tools in every image
+        run: |
+          for i in kata dind sysbox; do IMAGE=foxglove:$i-ci sh tests/test-tools.sh; done
+
       - name: Dump containers on failure
         if: failure()
         run: |

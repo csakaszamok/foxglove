@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.13.3
+
+### Added
+- `curl`, `git`, `jq`, `less`, `ca-certificates` and `ripgrep` (`rg`) in every variant (`-dind`, `-sysbox`, `-kata`,
+  and so the `-qemu` guest): a shell or a coding agent in the sandbox had only busybox `wget`, and no `git`.
+  `tests/test-tools.sh` checks they are there and run.
+
+
 ## 0.13.2
 
 ### Added
