@@ -70,7 +70,7 @@ ssh_as() {
 start_vm() {
     local name=$1; shift
     # shellcheck disable=SC2086
-    docker run -d --name "$name" --network "$NET" $RUN_OPTS --read-only \
+    docker run -d --name "$name" --network "$NET" $RUN_OPTS -e P9M_READ_ONLY_ROOT=1 \
         --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
         -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 \
         -v "$WORK/instance/name:/etc/instance/name:ro" \
@@ -109,9 +109,9 @@ else
     docker logs "$VM" 2>&1 | tail -30 | sed 's/^/    /'
     # Why it did not come up: the same machine (on fresh volumes of its own) with systemd logging to the console, with and
     # without the read-only root
-    for ro in --read-only ""; do
+    for ro in "-e P9M_READ_ONLY_ROOT=1" ""; do
         d="$P-diag${ro:+-ro}"
-        echo "    --- diagnosis, root ${ro:-read-write}:"
+        echo "    --- diagnosis, root ${ro:+read-only}${ro:-read-write}:"
         # shellcheck disable=SC2086
         # -t: systemd writes to the console, which reaches docker logs only through a terminal
         docker run -d -t --name "$VM-diag" --network "$NET" $RUN_OPTS $ro \

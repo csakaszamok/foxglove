@@ -59,16 +59,13 @@ done
 mkdir -p "$(dirname "$SSHD_DROPIN")"
 cp "$P9M_DIR/sshd-p9m.conf" "$SSHD_DROPIN"
 
-# p9m runs the machine with a read-only root (only the folders on volumes are kept, so only they can be written). Sysbox
-# then mounts /sys/fs/cgroup read-only too, and systemd cannot make its control groups ("Failed to create /init.scope
-# control group: Read-only file system"). The machine has a cgroup namespace of its own: mount its cgroup2 again,
-# writable, over the read-only one
-if mkdir /sys/fs/cgroup/.p9m-probe 2>/dev/null; then
-    rmdir /sys/fs/cgroup/.p9m-probe
-else
-    mount -t cgroup2 -o nsdelegate,memory_recursiveprot cgroup2 /sys/fs/cgroup 2>/dev/null \
-        || mount -t cgroup2 cgroup2 /sys/fs/cgroup \
-        || { echo "ERROR: /sys/fs/cgroup is read-only and cannot be mounted again; systemd cannot start" >&2; exit 1; }
+# P9M_READ_ONLY_ROOT=1 (p9m sets it): the root is made read-only here, so only the folders on volumes (kept) and the
+# tmpfs can be written; a folder made at the root would be lost when the machine is made anew. Not docker --read-only:
+# Sysbox then mounts /sys/fs/cgroup read-only too, and systemd cannot start ("Failed to create /init.scope control
+# group"). The volumes and tmpfs are mounts of their own and stay writable. If it cannot be done the machine does not
+# start, rather than run with a root whose writes are silently lost
+if [ "${P9M_READ_ONLY_ROOT:-}" = 1 ]; then
+    mount -o remount,bind,ro / \
+        || { echo "ERROR: cannot make the root read-only (P9M_READ_ONLY_ROOT=1)" >&2; exit 1; }
 fi
-
 exec /sbin/init
