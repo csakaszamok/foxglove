@@ -1,0 +1,41 @@
+# The -sysbox-vm image (Debian with systemd, no Docker) under Sysbox on the runner: tests/test-vm.sh.
+name: sysbox-vm
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "feat/**"]
+
+permissions:
+  contents: read
+
+env:
+  SYSBOX_VERSION: 0.7.1
+
+jobs:
+  vm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install sysbox
+        run: |
+          # From GitHub: downloads.nestybox.com redirects there now, where the file has no "-0" in its name
+          deb="sysbox-ce_${SYSBOX_VERSION}.linux_amd64.deb"
+          wget -q "https://github.com/nestybox/sysbox/releases/download/v${SYSBOX_VERSION}/$deb"
+          # The installer restarts dockerd and refuses to while containers run
+          docker rm -f $(docker ps -aq) 2>/dev/null || true
+          sudo apt-get update -q
+          sudo apt-get install -y -q jq "./$deb"
+          docker info --format '{{json .Runtimes}}' | jq -e 'has("sysbox-runc")'
+
+      - name: Build
+        run: docker build -f Dockerfile.sysbox-vm -t foxglove:test-sysbox-vm .
+
+      - name: Test
+        run: IMAGE=foxglove:test-sysbox-vm RUN_OPTS=--runtime=sysbox-runc bash tests/test-vm.sh
+
+      - name: sysbox logs on failure
+        if: failure()
+        run: sudo journalctl -u sysbox-mgr -u sysbox-fs --no-pager | tail -100

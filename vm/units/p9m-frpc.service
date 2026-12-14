@@ -1,0 +1,13 @@
+[Unit]
+Description=p9m: frpc, the tunnel to the sandbox's frps (SSH and the declared ports)
+After=network.target
+
+[Service]
+EnvironmentFile=/run/p9m/env
+ExecStartPre=/p9m/frpc-base.sh
+ExecStart=/p9m/bin/frpc -c /run/p9m/frpc.toml
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

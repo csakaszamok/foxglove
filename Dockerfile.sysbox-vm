@@ -1,0 +1,45 @@
+# The machine of p9m's sysbox-vm runtime: Debian with systemd as PID 1 and no Docker, run by Sysbox as a system
+# container. p9m keeps /etc, /usr, /var, /opt, /root, /home and /srv on volumes (seeded from this image once), so
+# what the user installs stays; p9m's own parts live under /p9m, in the image, and are put in place on every start
+# (vm/entrypoint.sh).
+FROM debian:trixie-slim
+
+ARG FRP_VERSION=0.61.0
+ARG TARGETARCH=amd64
+
+ENV container=docker
+
+# The user's machine: normal tools in. udev, the console getty, the wait for a network manager and the audit socket
+# have nothing to do in a container (as in Nestybox's systemd images). The distribution's host keys go: p9m's are
+# in /etc/ssh/host-keys (mounted, kept across new containers).
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus openssh-server ca-certificates sudo curl less nano procps iproute2 \
+ && rm -rf /var/lib/apt/lists/* \
+ && systemctl mask systemd-udevd.service systemd-udevd-kernel.socket systemd-udevd-control.socket \
+      getty@tty1.service systemd-networkd-wait-online.service systemd-journald-audit.socket \
+ && systemctl enable ssh.service \
+ && rm -f /etc/ssh/ssh_host_*_key /etc/ssh/ssh_host_*_key.pub
+
+RUN mkdir -p /p9m/bin /p9m/units \
+ && curl -fsSL "https://github.com/fatedier/frp/releases/download/v${FRP_VERSION}/frp_${FRP_VERSION}_linux_${TARGETARCH}.tar.gz" \
+        -o /tmp/frp.tar.gz \
+ && tar -xzf /tmp/frp.tar.gz -C /tmp \
+ && mv "/tmp/frp_${FRP_VERSION}_linux_${TARGETARCH}/frpc" /p9m/bin/frpc \
+ && rm -rf /tmp/frp.tar.gz "/tmp/frp_${FRP_VERSION}_linux_${TARGETARCH}"
+
+COPY vm/entrypoint.sh vm/frpc-base.sh vm/ssh-keys.sh vm/sshd-p9m.conf /p9m/
+COPY vm/units/ /p9m/units/
+COPY ssh-authorized-keys /p9m/bin/ssh-authorized-keys
+
+# sshd runs AuthorizedKeysCommand only from root-owned, not group/world-writable paths
+RUN sed -i 's/\r//' /p9m/*.sh /p9m/sshd-p9m.conf /p9m/units/* /p9m/bin/ssh-authorized-keys \
+ && chown -R root:root /p9m \
+ && chmod 755 /p9m /p9m/bin /p9m/units /p9m/*.sh /p9m/bin/* \
+ && chmod 644 /p9m/sshd-p9m.conf /p9m/units/*
+
+# systemd's own signal to shut down cleanly
+STOPSIGNAL SIGRTMIN+3
+EXPOSE 22
+
+ENTRYPOINT ["/p9m/entrypoint.sh"]

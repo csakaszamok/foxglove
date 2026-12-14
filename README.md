@@ -9,6 +9,7 @@ Docker image that automatically exposes every inner container's published ports 
 | `0.13.2-sysbox` | `alpine:3.22` | [Sysbox runtime](https://github.com/nestybox/sysbox) | Sysbox installed on host | **Recommended for production** |
 | `0.13.2-dind` | `docker:dind` | Docker-in-Docker | `--privileged` | Development, Windows, or hosts without Sysbox |
 | `0.13.2-kata` | `docker:dind` | [Kata Containers](https://katacontainers.io/) guest (own kernel) | KVM and a `kata` runtime in Docker; see USAGE | Hosts that run Kata instead of Sysbox |
+| `0.14.0-sysbox-vm` | `debian:trixie-slim` | [Sysbox runtime](https://github.com/nestybox/sysbox), systemd, **no Docker** | Sysbox installed on host | p9m's VM sandboxes (`sysbox-vm` runtime); see USAGE |
 | `0.13.2-qemu` | `alpine:3.22` (the `-kata` image as its guest) | QEMU/KVM guest in an unprivileged container | `--device /dev/kvm` only; see USAGE | Hosts with KVM but no Sysbox or Kata, including Docker Desktop on Windows |
 
 **Sysbox is the recommended variant** — it runs without `--privileged`, which is safer for production environments. The `-kata` variant also runs without `--privileged` (in its own VM; needs KVM and Kata). Use the `dind` variant on Windows or on Linux hosts where installing Sysbox is not an option.
@@ -98,7 +99,7 @@ Only ports published with `-p` on all interfaces (`-p 8080:80`, `-p 0.0.0.0:8080
 
 ## Releases
 
-Images are published to `ghcr.io/csakaszamok/foxglove:<version>-dind`, `:<version>-sysbox` and `:<version>-kata` by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) when a `v<version>` tag is pushed; the tag must match the `VERSION` file. Releases up to 0.8.0 remain at their old places: `ghcr.io/p7y-dev/foxglove` (0.7.0, 0.8.0) and Docker Hub `csakaszamok/foxglove` (older).
+Images are published to `ghcr.io/csakaszamok/foxglove:<version>-dind`, `:<version>-sysbox`, `:<version>-kata`, `:<version>-qemu` and `:<version>-sysbox-vm` by GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) when a `v<version>` tag is pushed; the tag must match the `VERSION` file. Releases up to 0.8.0 remain at their old places: `ghcr.io/p7y-dev/foxglove` (0.7.0, 0.8.0) and Docker Hub `csakaszamok/foxglove` (older).
 
 ## License
 
