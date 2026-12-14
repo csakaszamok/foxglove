@@ -243,18 +243,17 @@ frpc                             RUNNING   pid ...
 ## Sysbox VM variant
 
 `-sysbox-vm` is not a Docker host: it is a Debian machine with systemd as PID 1, for p9m's `sysbox-vm` runtime. It
-needs Sysbox, and tmpfs on `/run`, `/run/lock` and `/tmp` (with `exec`: Docker's tmpfs default is `noexec`). p9m
-runs it with a read-only root, so that only the folders on volumes can be written:
+needs Sysbox, and tmpfs on `/run`, `/run/lock` and `/tmp`:
 
 ```bash
-docker run -d --runtime=sysbox-runc --read-only \
-  --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
+docker run -d --runtime=sysbox-runc \
+  --tmpfs /run --tmpfs /run/lock --tmpfs /tmp \
   -e FRP_SERVER_ADDR=frps.example.com -e FRP_TOKEN=secret -e BASE_DOMAIN=example.com \
   -v ./instance-name:/etc/instance/name:ro \
   -v ./authorized_keys:/etc/instance/authorized_keys:ro \
   -v ./host-keys:/etc/ssh/host-keys \
   -v ./ports:/etc/p9m/ports:ro \
-  -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var -v vm_opt:/opt -v vm_root:/root -v vm_home:/home -v vm_srv:/srv \
+  -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var \
   ghcr.io/csakaszamok/foxglove:0.14.0-sysbox-vm
 ```
 
