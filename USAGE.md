@@ -244,12 +244,10 @@ frpc                             RUNNING   pid ...
 
 `-sysbox-vm` is not a Docker host: it is a Debian machine with systemd as PID 1, for p9m's `sysbox-vm` runtime. It
 needs Sysbox, and tmpfs on `/run`, `/run/lock` and `/tmp` (with `exec`: Docker's tmpfs default is `noexec`). p9m
-sets `P9M_READ_ONLY_ROOT=1`: the machine makes its root read-only before systemd starts, so that only the folders on
-volumes (and the tmpfs) can be written. Not `--read-only`: under Sysbox that makes `/sys/fs/cgroup` read-only too, and
-systemd cannot start.
+runs it with a read-only root, so that only the folders on volumes can be written:
 
 ```bash
-docker run -d --runtime=sysbox-runc -e P9M_READ_ONLY_ROOT=1 \
+docker run -d --runtime=sysbox-runc --read-only \
   --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
   -e FRP_SERVER_ADDR=frps.example.com -e FRP_TOKEN=secret -e BASE_DOMAIN=example.com \
   -v ./instance-name:/etc/instance/name:ro \
