@@ -6,7 +6,8 @@
 #     written to the include folder registers with frps after `frpc reload`
 #   - /tmp and /run are tmpfs that can run programs (not Docker's noexec default)
 #   - root logs in with the p9m-provided key only
-#   - what is installed on the disk (/etc, /usr, /var volumes) survives a new container, /var/lib/docker included
+#   - what is installed on the disk (/etc, /usr, /var volumes) survives a new container; /var/lib/docker is Sysbox's own
+#     folder (not the /var volume), as p9m's docs say: what is written there is not kept
 #   - a missing FRP_TOKEN stops the start with a message
 #
 # Needs sysbox on the host. Usage:
@@ -166,16 +167,18 @@ out=$(client "ssh $SSH_OPTS -o PubkeyAuthentication=no -o PreferredAuthenticatio
 echo "$out" | grep -q 'Permission denied (publickey)' && pass "password login not offered" || fail "password login (got: $out)"
 
 # --- the disk survives a new container
-# /var/lib/docker too: Sysbox mounts its own folder there in a system container, over the /var volume
-echo "    /var/lib/docker is mounted as: $(docker exec "$VM" findmnt -no SOURCE,FSTYPE /var/lib/docker 2>&1 || true)"
+# /var/lib/docker: Sysbox mounts a folder of its own there (for a Docker inside), over the /var volume. p9m documents
+# that it is not kept; fail if that changes, so the docs are corrected
+src=$(docker exec "$VM" findmnt -no SOURCE /var/lib/docker 2>&1)
+case "$src" in *sysbox*) pass "/var/lib/docker is Sysbox's own folder, as documented ($src)" ;; *) fail "/var/lib/docker is not Sysbox's folder any more (got: $src): correct p9m's docs" ;; esac
 docker exec "$VM" sh -c 'echo kept > /etc/p9m-test && mkdir -p /var/lib/docker && echo kept > /var/lib/docker/p9m-test && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hello >/dev/null' \
     || fail "apt-get install hello"
 docker rm -f "$VM" >/dev/null
 # shellcheck disable=SC2086
 start_vm "$VM" -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local $DISK
 wait_for 60 active || fail "not active after re-creation"
-[ "$(docker exec "$VM" cat /var/lib/docker/p9m-test 2>&1)" = kept ] && pass "/var/lib/docker survives a new container" \
-    || fail "/var/lib/docker is not kept across re-creation (Sysbox's own mount hides the /var volume there)"
+[ "$(docker exec "$VM" cat /var/lib/docker/p9m-test 2>&1)" = kept ] && fail "/var/lib/docker was kept: correct p9m's docs" \
+    || pass "/var/lib/docker is not kept across re-creation, as documented"
 if [ "$(docker exec "$VM" cat /etc/p9m-test 2>&1)" = kept ] && docker exec "$VM" hello >/dev/null 2>&1; then
     pass "/etc and an installed package survive a new container"
 else
