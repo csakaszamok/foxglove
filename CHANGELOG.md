@@ -12,7 +12,11 @@
     upgrade still updates them, and `apt` cannot remove them.
   - frpc carries the readiness marker and the machine's SSH, as in the other variants, and takes in the ports the
     owner declares from `/etc/p9m/ports/*.toml` (`includes`); `frpc reload -c /run/p9m/frpc.toml` applies new ones.
-  - `tests/test-vm.sh` and the `sysbox-vm` workflow run it under Sysbox.
+  - Run it with `exec` tmpfs on `/run` and `/tmp` (USAGE). Only the folders on volumes are kept; the root stays
+    writable, because `--read-only` makes Sysbox leave `/sys/fs/cgroup` read-only and systemd then exits. Sysbox mounts
+    its own folder at `/var/lib/docker` (and the like), so what is written there is not kept.
+  - `tests/test-vm.sh` and the `sysbox-vm` workflow run it under Sysbox, with an frps: SSH with the key only, a declared
+    port registered after `frpc reload`, the disk kept across a new container.
 
 ## 0.13.3
 
