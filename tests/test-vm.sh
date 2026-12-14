@@ -105,7 +105,24 @@ if wait_for 60 active; then
 else
     fail "p9m-frpc/ssh not active (got: $(docker exec "$VM" systemctl is-active p9m-frpc ssh 2>&1 | tr '\n' ' '))"
     docker exec "$VM" systemctl --failed 2>&1 | sed 's/^/    /'
-    docker logs "$VM" 2>&1 | tail -30
+    echo "    state: $(docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}} {{.State.Error}}' "$VM" 2>&1)"
+    docker logs "$VM" 2>&1 | tail -30 | sed 's/^/    /'
+    # Why it did not come up: the same machine with systemd logging to the console, with and without the read-only root
+    for ro in --read-only ""; do
+        echo "    --- diagnosis, root ${ro:-read-write}:"
+        # shellcheck disable=SC2086
+        docker run -d --name "$VM-diag" --network "$NET" $RUN_OPTS $ro \
+            --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
+            -e SYSTEMD_LOG_TARGET=console -e SYSTEMD_LOG_LEVEL=info \
+            -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local \
+            -v "$WORK/instance/name:/etc/instance/name:ro" -v "$WORK/instance/authorized_keys:/etc/instance/authorized_keys:ro" \
+            -v "$WORK/ports:/etc/p9m/ports:ro" "$IMAGE" >/dev/null 2>&1 || echo "    docker run failed"
+        sleep 20
+        echo "    state: $(docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}}' "$VM-diag" 2>&1)"
+        docker logs "$VM-diag" 2>&1 | grep -iE 'fail|error|read-only|cgroup|freez|denied|cannot' | head -25 | sed 's/^/    /'
+        docker exec "$VM-diag" findmnt -no OPTIONS /sys/fs/cgroup 2>&1 | sed 's/^/    cgroup: /'
+        docker rm -f "$VM-diag" >/dev/null 2>&1
+    done
 fi
 [ "$(docker exec "$VM" ps -p 1 -o comm= | tr -d ' ')" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(docker exec "$VM" ps -p 1 -o comm=)"
 docker exec "$VM" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the image" || pass "no dockerd"
