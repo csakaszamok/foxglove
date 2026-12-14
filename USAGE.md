@@ -6,6 +6,7 @@
 - **Sysbox variant (recommended):** [Sysbox runtime](https://github.com/nestybox/sysbox) installed on the host — no `--privileged` needed, safer for production
 - **Kata variant:** a host with KVM and [Kata Containers](https://katacontainers.io/) registered in Docker as the `kata` runtime; no `--privileged`
 - **QEMU variant:** only `/dev/kvm` reachable by containers (Linux with KVM, or Docker Desktop on Windows with WSL 2); nothing to install, no `--privileged`, no added capability
+- **Sysbox VM variant (`-sysbox-vm`):** Sysbox on the host; a Debian machine with systemd and no Docker, for p9m's `sysbox-vm` runtime (see "Sysbox VM variant" below)
 - **DinD variant:** Docker with `--privileged` support — use this on Windows or on hosts where Sysbox is not available; intended for development
 
 ---
@@ -236,3 +237,32 @@ docker-gen                       RUNNING   pid ...
 dockerd                          RUNNING   pid ...
 frpc                             RUNNING   pid ...
 ```
+
+---
+
+## Sysbox VM variant
+
+`-sysbox-vm` is not a Docker host: it is a Debian machine with systemd as PID 1, for p9m's `sysbox-vm` runtime. It
+needs Sysbox, and tmpfs on `/run`, `/run/lock` and `/tmp` (with `exec`: Docker's tmpfs default is `noexec`). Only the folders
+on volumes are kept when the container is made anew; the root stays writable (`--read-only` stops systemd under Sysbox,
+which then leaves `/sys/fs/cgroup` read-only too):
+
+```bash
+docker run -d --runtime=sysbox-runc \
+  --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
+  -e FRP_SERVER_ADDR=frps.example.com -e FRP_TOKEN=secret -e BASE_DOMAIN=example.com \
+  -v ./instance-name:/etc/instance/name:ro \
+  -v ./authorized_keys:/etc/instance/authorized_keys:ro \
+  -v ./host-keys:/etc/ssh/host-keys \
+  -v ./ports:/etc/p9m/ports:ro \
+  -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var -v vm_opt:/opt -v vm_root:/root -v vm_home:/home -v vm_srv:/srv \
+  ghcr.io/csakaszamok/foxglove:0.14.0-sysbox-vm
+```
+
+- frpc publishes the readiness marker and the machine's SSH (`<name>.ssh`, port 22), and every frpc proxy file in
+  `/etc/p9m/ports/*.toml`. After changing those files, run `/p9m/bin/frpc reload -c /run/p9m/frpc.toml` in the
+  machine.
+- Root logs in with the keys in `/etc/instance/authorized_keys` only. p9m's sshd settings are
+  `/etc/ssh/sshd_config.d/00-p9m.conf`, written again on every start: put your own in another file there.
+- Volumes on `/etc`, `/usr` and `/var` keep what is installed across new containers. The machine's own updates
+  (`apt upgrade`) are then the user's job, as on any VM; an image upgrade updates only p9m's parts under `/p9m`.

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.14.0
+
+### Added
+- `-sysbox-vm`: a Docker-free machine for p9m's `sysbox-vm` runtime: Debian (trixie) with systemd as PID 1, run by
+  Sysbox, with `openssh-server`, `sudo`, `curl`, `less`, `nano`, `procps` and `iproute2`. No Docker, supervisor or
+  docker-gen.
+  - p9m's own parts are in the image under `/p9m` (frpc, the SSH key lookup, two systemd units, an sshd drop-in). On
+    every start the entrypoint puts them in place again (units in `/run/systemd/system`, the drop-in as
+    `/etc/ssh/sshd_config.d/00-p9m.conf`), then runs `/sbin/init`. So with `/etc` and `/usr` on kept volumes an image
+    upgrade still updates them, and `apt` cannot remove them.
+  - frpc carries the readiness marker and the machine's SSH, as in the other variants, and takes in the ports the
+    owner declares from `/etc/p9m/ports/*.toml` (`includes`); `frpc reload -c /run/p9m/frpc.toml` applies new ones.
+  - Run it with `exec` tmpfs on `/run` and `/tmp` (USAGE). Only the folders on volumes are kept; the root stays
+    writable, because `--read-only` makes Sysbox leave `/sys/fs/cgroup` read-only and systemd then exits. Sysbox mounts
+    its own folder at `/var/lib/docker` (and the like), so what is written there is not kept.
+  - `tests/test-vm.sh` and the `sysbox-vm` workflow run it under Sysbox, with an frps: SSH with the key only, a declared
+    port registered after `frpc reload`, the disk kept across a new container.
+
 ## 0.13.3
 
 ### Added

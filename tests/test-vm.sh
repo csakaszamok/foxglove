@@ -1,0 +1,199 @@
+#!/bin/bash
+# Integration test of the -sysbox-vm image: Debian with systemd as PID 1 and no Docker, the machine of p9m's
+# sysbox-vm runtime.
+#   - systemd is PID 1, there is no dockerd, p9m's frpc unit and sshd are active
+#   - frpc's config has the SSH proxy and the include of p9m's declared ports, and no Docker proxy; a declared port
+#     written to the include folder registers with frps after `frpc reload`
+#   - /tmp and /run are tmpfs that can run programs (not Docker's noexec default)
+#   - root logs in with the p9m-provided key only
+#   - what is installed on the disk (/etc, /usr, /var volumes) survives a new container; /var/lib/docker is Sysbox's own
+#     folder (not the /var volume), as p9m's docs say: what is written there is not kept
+#   - a missing FRP_TOKEN stops the start with a message
+#
+# Needs sysbox on the host. Usage:
+#   IMAGE=ghcr.io/csakaszamok/foxglove:0.14.0-sysbox-vm bash tests/test-vm.sh
+set -u
+export MSYS_NO_PATHCONV=1
+
+IMAGE=${IMAGE:?set IMAGE to the foxglove image under test}
+RUN_OPTS=${RUN_OPTS:---runtime=sysbox-runc}
+CLIENT_IMAGE=${CLIENT_IMAGE:-$IMAGE}
+FRPS_IMAGE=${FRPS_IMAGE:-fatedier/frps:v0.62.1}
+TOKEN=test-token
+
+P=fgvm-$$
+NET=$P-net
+VM=$P-vm
+FRPS=$P-frps
+DISK="-v $P-etc:/etc -v $P-usr:/usr -v $P-var:/var"
+
+PASS=0
+FAIL=0
+pass() { echo "PASS: $1"; PASS=$((PASS+1)); }
+fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
+
+WORK=$(mktemp -d)
+mkdir -p "$WORK/instance" "$WORK/host-keys" "$WORK/keys" "$WORK/ports" "$WORK/frp"
+
+cleanup() {
+    docker rm -f "$VM" "$VM-notoken" "$FRPS" >/dev/null 2>&1
+    docker volume rm "$P-etc" "$P-usr" "$P-var" >/dev/null 2>&1
+    docker network rm "$NET" >/dev/null 2>&1
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+wait_for() {
+    local timeout=$1; shift
+    local t=0
+    while [ "$t" -lt "$timeout" ]; do
+        if "$@"; then return 0; fi
+        sleep 1
+        t=$((t + 1))
+    done
+    return 1
+}
+
+client() {
+    docker run --rm --network "$NET" -v "$WORK/keys:/keys:ro" \
+        --entrypoint sh "$CLIENT_IMAGE" -c \
+        'mkdir -p /tmp/k && cp /keys/* /tmp/k/ && chmod 600 /tmp/k/* && '"$1"
+}
+
+SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR"
+ssh_as() {
+    local key=$1 host=$2; shift 2
+    client "ssh $SSH_OPTS -o IdentitiesOnly=yes -i /tmp/k/$key root@$host '$*'" 2>&1
+}
+
+# start_vm <name> [extra docker run args...]: as p9m's runtimes/sysbox-vm.yaml runs it (its tmpfs options too)
+start_vm() {
+    local name=$1; shift
+    # shellcheck disable=SC2086
+    docker run -d --name "$name" --network "$NET" $RUN_OPTS \
+        --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
+        -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 \
+        -v "$WORK/instance/name:/etc/instance/name:ro" \
+        -v "$WORK/instance/authorized_keys:/etc/instance/authorized_keys:ro" \
+        -v "$WORK/host-keys:/etc/ssh/host-keys" \
+        -v "$WORK/ports:/etc/p9m/ports:ro" \
+        "$@" "$IMAGE" >/dev/null
+}
+
+active() { [ "$(docker exec "$VM" systemctl is-active p9m-frpc ssh 2>/dev/null | tr '\n' ' ')" = "active active " ]; }
+
+echo "==> Image under test: $IMAGE ($RUN_OPTS)"
+echo fgvm > "$WORK/instance/name"
+ssh-keygen -q -t ed25519 -N '' -C good -f "$WORK/keys/good"
+ssh-keygen -q -t ed25519 -N '' -C wrong -f "$WORK/keys/wrong"
+cp "$WORK/keys/good.pub" "$WORK/instance/authorized_keys"
+: > "$WORK/ports/p9m.toml"
+
+docker network create "$NET" >/dev/null
+# frps as p9m runs one beside each sandbox: frpc logs in to it (without one it exits, and its unit keeps restarting)
+docker create --name "$FRPS" --network "$NET" "$FRPS_IMAGE" -c /etc/frp/frps.toml >/dev/null
+printf 'bindPort = 7000\nvhostHTTPPort = 8080\n[auth]\ntoken = "%s"\n[webServer]\naddr = "0.0.0.0"\nport = 7500\n' "$TOKEN" > "$WORK/frp/frps.toml"
+src=$WORK; command -v cygpath >/dev/null && src=$(cygpath -w "$WORK")
+docker cp "$src/frp/." "$FRPS:/etc/frp" >/dev/null
+docker start "$FRPS" >/dev/null
+# shellcheck disable=SC2086
+start_vm "$VM" -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local $DISK
+
+# --- systemd as PID 1, no Docker
+if wait_for 60 active; then
+    pass "p9m-frpc and ssh active under systemd"
+else
+    fail "p9m-frpc/ssh not active (got: $(docker exec "$VM" systemctl is-active p9m-frpc ssh 2>&1 | tr '\n' ' '))"
+    docker exec "$VM" systemctl --failed 2>&1 | sed 's/^/    /'
+    echo "    state: $(docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}} {{.State.Error}}' "$VM" 2>&1)"
+    docker logs "$VM" 2>&1 | tail -30 | sed 's/^/    /'
+    # Why it did not come up: the same machine (on fresh volumes of its own) with systemd logging to the console
+    for d in "$P-diag"; do
+        echo "    --- diagnosis:"
+        # -t: systemd writes to the console, which reaches docker logs only through a terminal
+        # shellcheck disable=SC2086
+        docker run -d -t --name "$VM-diag" --network "$NET" $RUN_OPTS \
+            --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
+            -e SYSTEMD_LOG_TARGET=console -e SYSTEMD_LOG_LEVEL=debug \
+            -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local \
+            -v "$WORK/instance/name:/etc/instance/name:ro" -v "$WORK/instance/authorized_keys:/etc/instance/authorized_keys:ro" \
+            -v "$WORK/ports:/etc/p9m/ports:ro" -v "$d-etc:/etc" -v "$d-usr:/usr" -v "$d-var:/var" -v "$d-opt:/opt" \
+            -v "$d-root:/root" -v "$d-home:/home" -v "$d-srv:/srv" "$IMAGE" >/dev/null 2>&1 || echo "    docker run failed"
+        sleep 20
+        echo "    state: $(docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}}' "$VM-diag" 2>&1)"
+        docker logs "$VM-diag" 2>&1 | grep -iE "fail|error|denied|cannot|freez|refus|exit|abort" | head -40 | sed 's/^/    /'
+        docker exec "$VM-diag" findmnt -no OPTIONS /sys/fs/cgroup 2>&1 | sed 's/^/    cgroup: /'
+        docker rm -f "$VM-diag" >/dev/null 2>&1
+        for v in etc usr var opt root home srv; do docker volume rm "$d-$v" >/dev/null 2>&1; done
+    done
+fi
+[ "$(docker exec "$VM" ps -p 1 -o comm= | tr -d ' ')" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(docker exec "$VM" ps -p 1 -o comm=)"
+docker exec "$VM" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the image" || pass "no dockerd"
+
+# --- frpc's config
+toml=$(docker exec "$VM" cat /run/p9m/frpc.toml 2>&1)
+if echo "$toml" | grep -qF 'includes = ["/etc/p9m/ports/*.toml"]' && echo "$toml" | grep -qF 'name = "fgvm.ssh"' \
+    && ! echo "$toml" | grep -qF '.docker'; then
+    pass "frpc config: SSH proxy and declared ports, no Docker proxy"
+else
+    fail "frpc config (got: $toml)"
+fi
+docker exec "$VM" test -f /etc/ssh/sshd_config.d/00-p9m.conf && pass "p9m's sshd drop-in in place" || fail "no /etc/ssh/sshd_config.d/00-p9m.conf"
+
+# --- a declared port registers with frps after a reload (p9m writes ports/p9m.toml, then runs frpc reload)
+proxies() { docker exec "$VM" curl -s -m 5 "http://$FRPS:7500/api/proxy/http"; }
+registered() { proxies | grep -q '"name":"fgvm-web"'; }
+printf '[[proxies]]\nname = "fgvm-web"\ntype = "http"\nlocalIP = "127.0.0.1"\nlocalPort = 8080\ncustomDomains = ["fgvm-web.test.local"]\n' > "$WORK/ports/p9m.toml"
+if docker exec "$VM" /p9m/bin/frpc reload -c /run/p9m/frpc.toml >/dev/null 2>&1 && wait_for 20 registered; then
+    pass "a declared port registers with frps after frpc reload"
+else
+    fail "declared port not registered after reload (frps has: $(proxies | head -c 300))"
+fi
+
+# --- /tmp and /run run programs (Docker's tmpfs default is noexec)
+for m in /tmp /run; do
+    opts=$(docker exec "$VM" findmnt -no OPTIONS "$m" 2>&1)
+    case ",$opts," in *,noexec,*) fail "$m is noexec ($opts)" ;; *) pass "$m can run programs ($opts)" ;; esac
+done
+docker exec "$VM" sh -c 'printf "#!/bin/sh\necho ran\n" > /tmp/p9m-x && chmod +x /tmp/p9m-x && /tmp/p9m-x' | grep -qx ran \
+    && pass "a program in /tmp runs" || fail "a program in /tmp does not run"
+
+# --- root SSH with the p9m key only
+out=$(ssh_as good "$VM" 'echo user=$(id -un)')
+[ "$out" = "user=root" ] && pass "root login with the authorized key" || fail "root login with key (got: $out)"
+out=$(ssh_as wrong "$VM" true)
+echo "$out" | grep -q 'Permission denied' && pass "wrong key refused" || fail "wrong key refused (got: $out)"
+out=$(client "ssh $SSH_OPTS -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive root@$VM true" 2>&1)
+echo "$out" | grep -q 'Permission denied (publickey)' && pass "password login not offered" || fail "password login (got: $out)"
+
+# --- the disk survives a new container
+# /var/lib/docker: Sysbox mounts a folder of its own there (for a Docker inside), over the /var volume. p9m documents
+# that it is not kept; fail if that changes, so the docs are corrected
+src=$(docker exec "$VM" findmnt -no SOURCE /var/lib/docker 2>&1)
+case "$src" in *sysbox*) pass "/var/lib/docker is Sysbox's own folder, as documented ($src)" ;; *) fail "/var/lib/docker is not Sysbox's folder any more (got: $src): correct p9m's docs" ;; esac
+docker exec "$VM" sh -c 'echo kept > /etc/p9m-test && mkdir -p /var/lib/docker && echo kept > /var/lib/docker/p9m-test && apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq hello >/dev/null' \
+    || fail "apt-get install hello"
+docker rm -f "$VM" >/dev/null
+# shellcheck disable=SC2086
+start_vm "$VM" -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local $DISK
+wait_for 60 active || fail "not active after re-creation"
+[ "$(docker exec "$VM" cat /var/lib/docker/p9m-test 2>&1)" = kept ] && fail "/var/lib/docker was kept: correct p9m's docs" \
+    || pass "/var/lib/docker is not kept across re-creation, as documented"
+if [ "$(docker exec "$VM" cat /etc/p9m-test 2>&1)" = kept ] && docker exec "$VM" hello >/dev/null 2>&1; then
+    pass "/etc and an installed package survive a new container"
+else
+    fail "disk not kept across re-creation"
+fi
+
+# --- no FRP_TOKEN: the start stops with a message
+docker run --name "$VM-notoken" $RUN_OPTS --tmpfs /run -e BASE_DOMAIN=test.local \
+    -v "$WORK/instance/name:/etc/instance/name:ro" "$IMAGE" >"$WORK/notoken.log" 2>&1
+code=$?
+if [ "$code" -ne 0 ] && grep -q 'FRP_TOKEN is not set' "$WORK/notoken.log"; then
+    pass "missing FRP_TOKEN stops the start"
+else
+    fail "missing FRP_TOKEN (exit $code: $(cat "$WORK/notoken.log"))"
+fi
+
+echo "Results: $PASS passed, $FAIL failed"
+[ $FAIL -eq 0 ]

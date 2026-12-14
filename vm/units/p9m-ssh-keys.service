@@ -1,0 +1,11 @@
+[Unit]
+Description=p9m: SSH host keys in /etc/ssh/host-keys
+Before=ssh.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/p9m/ssh-keys.sh
+
+[Install]
+WantedBy=multi-user.target
