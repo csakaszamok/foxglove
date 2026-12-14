@@ -9,7 +9,7 @@ Docker image that automatically exposes every inner container's published ports 
 | `0.13.2-sysbox` | `alpine:3.22` | [Sysbox runtime](https://github.com/nestybox/sysbox) | Sysbox installed on host | **Recommended for production** |
 | `0.13.2-dind` | `docker:dind` | Docker-in-Docker | `--privileged` | Development, Windows, or hosts without Sysbox |
 | `0.13.2-kata` | `docker:dind` | [Kata Containers](https://katacontainers.io/) guest (own kernel) | KVM and a `kata` runtime in Docker; see USAGE | Hosts that run Kata instead of Sysbox |
-| `0.14.0-sysbox-vm` | `debian:trixie-slim` | [Sysbox runtime](https://github.com/nestybox/sysbox), systemd, **no Docker** | Sysbox installed on host | p9m's VM sandboxes (`sysbox-vm` runtime); see USAGE |
+| `0.14.1-sysbox-vm` | `debian:trixie-slim` | [Sysbox runtime](https://github.com/nestybox/sysbox), systemd, **no Docker** | Sysbox installed on host | p9m's VM sandboxes (`sysbox-vm` runtime); see USAGE |
 | `0.13.2-qemu` | `alpine:3.22` (the `-kata` image as its guest) | QEMU/KVM guest in an unprivileged container | `--device /dev/kvm` only; see USAGE | Hosts with KVM but no Sysbox or Kata, including Docker Desktop on Windows |
 
 **Sysbox is the recommended variant** — it runs without `--privileged`, which is safer for production environments. The `-kata` variant also runs without `--privileged` (in its own VM; needs KVM and Kata). Use the `dind` variant on Windows or on Linux hosts where installing Sysbox is not an option.

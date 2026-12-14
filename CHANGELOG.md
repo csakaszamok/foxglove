@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.14.1
+
+### Fixed
+- `-sysbox-vm`: the machine was `degraded` (`systemctl is-system-running`, `systemctl status`): the kernel's config, debug
+  and trace file systems and module loading, which Sysbox gives a system container no access to, failed at every boot.
+  The entrypoint masks them for the boot (in `/run`, so machines made before this get it too, and `/etc` is left
+  alone); the machine is `running`. `tests/test-vm.sh` checks it.
+
 ## 0.14.0
 
 ### Added
