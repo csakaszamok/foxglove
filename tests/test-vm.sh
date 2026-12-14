@@ -7,6 +7,7 @@
 #   - /tmp and /run are tmpfs that can run programs (not Docker's noexec default)
 #   - root logs in with the p9m-provided key only
 #   - what is installed on the disk (/etc, /usr, /var volumes) survives a new container, /var/lib/docker included
+#   - with a read-only root (as p9m runs it) systemd, sshd and apt work, and writing outside the kept folders fails
 #   - a missing FRP_TOKEN stops the start with a message
 #
 # Needs sysbox on the host. Usage:
@@ -24,7 +25,7 @@ P=fgvm-$$
 NET=$P-net
 VM=$P-vm
 FRPS=$P-frps
-DISK="-v $P-etc:/etc -v $P-usr:/usr -v $P-var:/var"
+DISK="-v $P-etc:/etc -v $P-usr:/usr -v $P-var:/var -v $P-opt:/opt -v $P-root:/root -v $P-home:/home -v $P-srv:/srv"
 
 PASS=0
 FAIL=0
@@ -36,7 +37,7 @@ mkdir -p "$WORK/instance" "$WORK/host-keys" "$WORK/keys" "$WORK/ports" "$WORK/fr
 
 cleanup() {
     docker rm -f "$VM" "$VM-notoken" "$FRPS" >/dev/null 2>&1
-    docker volume rm "$P-etc" "$P-usr" "$P-var" >/dev/null 2>&1
+    docker volume rm "$P-etc" "$P-usr" "$P-var" "$P-opt" "$P-root" "$P-home" "$P-srv" >/dev/null 2>&1
     docker network rm "$NET" >/dev/null 2>&1
     rm -rf "$WORK"
 }
@@ -69,7 +70,7 @@ ssh_as() {
 start_vm() {
     local name=$1; shift
     # shellcheck disable=SC2086
-    docker run -d --name "$name" --network "$NET" $RUN_OPTS \
+    docker run -d --name "$name" --network "$NET" $RUN_OPTS --read-only \
         --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
         -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 \
         -v "$WORK/instance/name:/etc/instance/name:ro" \
@@ -118,6 +119,12 @@ else
     fail "frpc config (got: $toml)"
 fi
 docker exec "$VM" test -f /etc/ssh/sshd_config.d/00-p9m.conf && pass "p9m's sshd drop-in in place" || fail "no /etc/ssh/sshd_config.d/00-p9m.conf"
+
+# --- a read-only root: only the kept folders (volumes) and the tmpfs can be written
+out=$(docker exec "$VM" mkdir /data 2>&1)
+echo "$out" | grep -qi 'read-only file system' && pass "the root is read-only (mkdir /data: $out)" || fail "mkdir /data at the root (got: $out)"
+docker exec "$VM" sh -c 'touch /srv/p9m-w /opt/p9m-w /root/p9m-w /home/p9m-w /var/lib/p9m-w /etc/p9m-w /tmp/p9m-w' 2>&1 \
+    && pass "the kept folders and /tmp can be written" || fail "a kept folder cannot be written"
 
 # --- a declared port registers with frps after a reload (p9m writes ports/p9m.toml, then runs frpc reload)
 proxies() { docker exec "$VM" curl -s -m 5 "http://$FRPS:7500/api/proxy/http"; }
