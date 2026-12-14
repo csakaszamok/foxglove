@@ -59,16 +59,4 @@ done
 mkdir -p "$(dirname "$SSHD_DROPIN")"
 cp "$P9M_DIR/sshd-p9m.conf" "$SSHD_DROPIN"
 
-# p9m runs the machine with a read-only root (only the folders on volumes are kept, so only they can be written). Sysbox
-# then mounts /sys/fs/cgroup read-only too, and systemd cannot make its control groups ("Failed to create /init.scope
-# control group: Read-only file system"). The machine has a cgroup namespace of its own: mount its cgroup2 again,
-# writable, over the read-only one
-if mkdir /sys/fs/cgroup/.p9m-probe 2>/dev/null; then
-    rmdir /sys/fs/cgroup/.p9m-probe
-else
-    mount -t cgroup2 -o nsdelegate,memory_recursiveprot cgroup2 /sys/fs/cgroup 2>/dev/null \
-        || mount -t cgroup2 cgroup2 /sys/fs/cgroup \
-        || { echo "ERROR: /sys/fs/cgroup is read-only and cannot be mounted again; systemd cannot start" >&2; exit 1; }
-fi
-
 exec /sbin/init
