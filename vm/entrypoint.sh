@@ -55,6 +55,13 @@ for unit in "$P9M_DIR"/units/*.service; do
     ln -sf "../$base" "$UNIT_DIR/multi-user.target.wants/$base"
 done
 
+# What a system container cannot do, masked for this boot (in /run, as the units above: a machine made before this gets
+# it too, and the user's /etc is left alone). Sysbox gives it no kernel modules or kernel debug, config and trace file
+# systems; their units fail, and systemd would say the machine is degraded
+for unit in sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mount systemd-modules-load.service; do
+    ln -sf /dev/null "$UNIT_DIR/$unit"
+done
+
 # p9m's sshd settings; read first (00-), so they win over the user's own files in sshd_config.d
 mkdir -p "$(dirname "$SSHD_DROPIN")"
 cp "$P9M_DIR/sshd-p9m.conf" "$SSHD_DROPIN"

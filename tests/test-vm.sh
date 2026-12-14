@@ -127,6 +127,15 @@ else
         for v in etc usr var opt root home srv; do docker volume rm "$d-$v" >/dev/null 2>&1; done
     done
 fi
+# systemd finished starting with nothing failed: running, not degraded (units Sysbox cannot run are masked)
+sys_state() { docker exec "$VM" systemctl is-system-running 2>/dev/null; }
+settled() { case "$(sys_state)" in initializing|starting) return 1 ;; esac; }
+wait_for 60 settled
+if [ "$(sys_state)" = running ]; then
+    pass "systemd is running, with no failed unit"
+else
+    fail "systemd is $(sys_state): $(docker exec "$VM" systemctl --failed --no-legend --plain 2>&1 | awk '{print $1}' | tr '\n' ' ')"
+fi
 [ "$(docker exec "$VM" ps -p 1 -o comm= | tr -d ' ')" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(docker exec "$VM" ps -p 1 -o comm=)"
 docker exec "$VM" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the image" || pass "no dockerd"
 

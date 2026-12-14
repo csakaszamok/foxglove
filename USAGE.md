@@ -256,7 +256,7 @@ docker run -d --runtime=sysbox-runc \
   -v ./host-keys:/etc/ssh/host-keys \
   -v ./ports:/etc/p9m/ports:ro \
   -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var -v vm_opt:/opt -v vm_root:/root -v vm_home:/home -v vm_srv:/srv \
-  ghcr.io/csakaszamok/foxglove:0.14.0-sysbox-vm
+  ghcr.io/csakaszamok/foxglove:0.14.1-sysbox-vm
 ```
 
 - frpc publishes the readiness marker and the machine's SSH (`<name>.ssh`, port 22), and every frpc proxy file in
