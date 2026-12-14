@@ -106,14 +106,12 @@ else
     docker exec "$VM" systemctl --failed 2>&1 | sed 's/^/    /'
     echo "    state: $(docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}} {{.State.Error}}' "$VM" 2>&1)"
     docker logs "$VM" 2>&1 | tail -30 | sed 's/^/    /'
-    # Why it did not come up: the same machine (on fresh volumes of its own) with systemd logging to the console, with and
-    # without the read-only root
-    for ro in --read-only ""; do
-        d="$P-diag${ro:+-ro}"
-        echo "    --- diagnosis, root ${ro:-read-write}:"
-        # shellcheck disable=SC2086
+    # Why it did not come up: the same machine (on fresh volumes of its own) with systemd logging to the console
+    for d in "$P-diag"; do
+        echo "    --- diagnosis:"
         # -t: systemd writes to the console, which reaches docker logs only through a terminal
-        docker run -d -t --name "$VM-diag" --network "$NET" $RUN_OPTS $ro \
+        # shellcheck disable=SC2086
+        docker run -d -t --name "$VM-diag" --network "$NET" $RUN_OPTS \
             --tmpfs /run:mode=755,exec --tmpfs /run/lock --tmpfs /tmp:mode=1777,exec \
             -e SYSTEMD_LOG_TARGET=console -e SYSTEMD_LOG_LEVEL=debug \
             -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local \
@@ -122,7 +120,7 @@ else
             -v "$d-root:/root" -v "$d-home:/home" -v "$d-srv:/srv" "$IMAGE" >/dev/null 2>&1 || echo "    docker run failed"
         sleep 20
         echo "    state: $(docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}}' "$VM-diag" 2>&1)"
-        docker logs "$VM-diag" 2>&1 | grep -iE "fail|error|read-only|denied|cannot|freez|refus|exit|abort" | head -40 | sed 's/^/    /'
+        docker logs "$VM-diag" 2>&1 | grep -iE "fail|error|denied|cannot|freez|refus|exit|abort" | head -40 | sed 's/^/    /'
         docker exec "$VM-diag" findmnt -no OPTIONS /sys/fs/cgroup 2>&1 | sed 's/^/    cgroup: /'
         docker rm -f "$VM-diag" >/dev/null 2>&1
         for v in etc usr var opt root home srv; do docker volume rm "$d-$v" >/dev/null 2>&1; done
