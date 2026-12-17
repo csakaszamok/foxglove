@@ -84,7 +84,7 @@ wait_guest() { # until ssh through frps, p9m-vm-exec and the inner dockerd answe
 }
 run_sandbox() { # inner disk size in MiB; only --device /dev/kvm, as a p9m sandbox gets it
   docker run -d --name "$NAME" --network "$P-net" --device /dev/kvm \
-    --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --stop-timeout 180 \
+    --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --stop-timeout 240 \
     -e FRP_SERVER_ADDR="$P-frps" -e FRP_SERVER_PORT=65000 -e FRP_TOKEN=test-token -e BASE_DOMAIN=lvh.me \
     -e VM_DOCKER_DISK_MB="$1" \
     -v "$W/name:/vm/rootfs/etc/instance/name:ro" \
@@ -385,6 +385,8 @@ if gssh true 2>/dev/null; then
   gssh "docker run -d --name keep $dang sleep 1d" >/dev/null
   mk unused >/dev/null
   gssh "printf 'FROM alpine:3.22 AS junk\nRUN head -c 100000000 /dev/urandom > /junk\nFROM alpine:3.22\nRUN true\n' | docker build -q --target junk -" >/dev/null
+  # 20 s of work after SIGTERM, as a database may need: longer than supervisord's default wait for dockerd
+  gssh "docker run -d --name slow --stop-timeout 40 -v slow:/data alpine:3.22 sh -c 'trap \"sleep 20; echo done > /data/mark; exit 0\" TERM; while :; do sleep 1; done'" >/dev/null
   gssh sync
   sleep 2
   du_before=$(img 'du -k /x/p9m-docker.img | cut -f1')
@@ -395,6 +397,8 @@ if gssh true 2>/dev/null; then
   measure "sleep prune: docker stop took $(since "$t") s"
   log=$(docker logs --since "$ts" "$NAME" 2>&1 | tr -d '\r')
   echo "$log" | grep -E '\[p9m-prune\]|p9m-vm-stop' | sed 's/^/      /'
+  echo "$log" | grep -E "dockerd.*(SIGKILL|exit status)|waiting for dockerd" | tail -4 | sed 's/^/      /'
+  echo "$log" | grep -q "killing 'dockerd'" && fail "supervisord killed dockerd" || pass "supervisord did not kill dockerd"
   freed=$(echo "$log" | sed -n 's/^.*\[p9m-prune\] freed \([0-9.]*\)\([kKMG]*B\).*$/\1 \2/p' | tail -1)
   [ -n "$freed" ] && pass "the stop logs [p9m-prune] freed ${freed}" || fail "no [p9m-prune] freed line"
   echo "$log" | grep -q 'p9m-vm-stop: fstrim: .*trimmed' && pass "the stop logs p9m-vm-stop: fstrim: ... trimmed" || fail "no p9m-vm-stop: fstrim: ... trimmed line"
@@ -418,6 +422,8 @@ if gssh true 2>/dev/null; then
     else pass "the guest mounted the inner disk without a journal replay"; fi
     gssh "docker image inspect $dang >/dev/null && docker start keep >/dev/null && docker inspect -f '{{.State.Running}}' keep" 2>&1 | grep -q true \
       && pass "the dangling image the container uses is there, the container starts" || fail "the used dangling image is gone"
+    [ "$(gssh 'docker run --rm -v slow:/data alpine:3.22 cat /data/mark' 2>/dev/null)" = done ] \
+      && pass "the slow container finished its stop" || fail "the slow container was cut short"
     gssh 'docker image inspect test-built >/dev/null' && pass "the tagged image is still there" || fail "the tagged image was removed"
   else
     fail "no boot after the sleep prune"; docker logs --tail 100 "$NAME"
