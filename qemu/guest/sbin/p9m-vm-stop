@@ -16,9 +16,13 @@ sync
 for m in /var/lib/docker/volumes/claude_secrets /var/lib/docker; do
   grep -q " $m " /proc/mounts 2>/dev/null || continue
   # What dockerd leaves behind (containerd, a container's last process) may hold the disk for a moment
-  i=0
-  while ! out=$(umount "$m" 2>&1) && [ "$i" -lt 20 ]; do sleep 0.5; i=$((i + 1)); done
-  if ! grep -q " $m " /proc/mounts; then
+  # umount's own answer counts: the share's docker_data volume is still mounted on the same path under the inner disk
+  i=0 ok=
+  while [ "$i" -lt 20 ]; do
+    out=$(umount "$m" 2>&1) && { ok=1; break; }
+    sleep 0.5; i=$((i + 1))
+  done
+  if [ -n "$ok" ]; then
     echo "p9m-vm-stop: unmounted $m"
   else
     echo "p9m-vm-stop: umount $m failed: $out"
