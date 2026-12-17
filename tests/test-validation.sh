@@ -94,5 +94,25 @@ else
     fail "kata-prepare hook (ok_rc=$ok_rc ok_ran=$ok_ran bad_rc=$bad_rc)"
 fi
 
+# Test: egress-route runs before supervisord, its failure only warns, and a missing script is skipped
+printf '#!/bin/sh\ntouch "%s/supervisord-ran"\n' "$TMPDIR" > "$TMPDIR/bin/supervisord"
+printf '#!/bin/sh\ntouch "%s/route-ran"\nexit 1\n' "$TMPDIR" > "$TMPDIR/route-bad"
+chmod +x "$TMPDIR/route-bad"
+rm -f "$TMPDIR/supervisord-ran" "$TMPDIR/route-ran"
+out=$(EGRESS_ROUTE="$TMPDIR/route-bad" INSTANCE_NAME_FILE="$TMPDIR/name" \
+    FRP_TOKEN=secret BASE_DOMAIN=my.local run_ep)
+bad_rc=$?
+bad_ran=no; [ -f "$TMPDIR/route-ran" ] && [ -f "$TMPDIR/supervisord-ran" ] && bad_ran=yes
+rm -f "$TMPDIR/supervisord-ran"
+EGRESS_ROUTE="$TMPDIR/no-such-script" INSTANCE_NAME_FILE="$TMPDIR/name" \
+    FRP_TOKEN=secret BASE_DOMAIN=my.local run_ep >/dev/null
+missing_rc=$?
+if [ $bad_rc -eq 0 ] && [ "$bad_ran" = yes ] && [ $missing_rc -eq 0 ] && [ -f "$TMPDIR/supervisord-ran" ] \
+    && echo "$out" | grep -q "WARNING: no default route: nothing gets out of this sandbox"; then
+    pass "egress-route failure only warns; a missing script is skipped"
+else
+    fail "egress-route hook (bad_rc=$bad_rc bad_ran=$bad_ran missing_rc=$missing_rc out=$out)"
+fi
+
 echo "Results: $PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]

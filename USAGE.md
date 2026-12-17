@@ -35,7 +35,7 @@ docker run -d --runtime=sysbox-runc \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.2-sysbox
+  ghcr.io/csakaszamok/foxglove:0.15.0-sysbox
 ```
 
 **DinD variant (development / Windows):**
@@ -67,7 +67,7 @@ docker run -d --runtime kata \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.2-kata
+  ghcr.io/csakaszamok/foxglove:0.15.0-kata
 ```
 
 `DNS_SERVER` is the IP of a DNS server the guest can reach (for example a CoreDNS container on the same network;
@@ -171,6 +171,7 @@ dashboard) away from the ports the apps publish.
 | `VM_DOCKER_DISK_MB` | no (QEMU) | `20480` | size of the inner Docker's disk in MiB; grown on a start where larger, never shrunk |
 | `SLEEP_PRUNE` | no | `off` | `off` skips the prune on stop; unset or anything else removes the inner Docker's dangling images and build cache when the sandbox stops (a `[p9m-prune]` line in the container log) |
 | `PRUNE_TIMEOUT` | no | `90` | most seconds the prune may take (the whole stop path has a 95 s deadline) |
+| `EGRESS_GATEWAY` | no (`-sysbox`, `-kata`, `-sysbox-vm`) | `10.213.0.1` | IPv4 address of the egress gateway: the entrypoint sets the default route `via` it, before anything else uses the network (p9m puts a sandbox on a network that has none). Unset or empty: nothing is done. Not an IPv4 address, or the route cannot be set: a `WARNING: no default route` line and the start goes on, with nothing getting out |
 
 ---
 
@@ -258,7 +259,7 @@ docker run -d --runtime=sysbox-runc \
   -v ./host-keys:/etc/ssh/host-keys \
   -v ./ports:/etc/p9m/ports:ro \
   -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var -v vm_opt:/opt -v vm_root:/root -v vm_home:/home -v vm_srv:/srv \
-  ghcr.io/csakaszamok/foxglove:0.14.2-sysbox-vm
+  ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm
 ```
 
 - frpc publishes the readiness marker and the machine's SSH (`<name>.ssh`, port 22), and every frpc proxy file in

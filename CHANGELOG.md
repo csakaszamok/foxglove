@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.0
+
+### Added
+- `-sysbox`, `-kata`, `-sysbox-vm`: `EGRESS_GATEWAY` (an IPv4 address) sets the default route (`ip route replace default
+  via <address>`) when the container starts, before anything else uses the network. p9m puts a sandbox on a network that
+  gives it no default route, so everything it sends out goes through its egress gateway at that address. Unset or empty:
+  nothing changes, so the images work as before everywhere else. Anything but an IPv4 address, or an `ip` that fails,
+  prints `WARNING: no default route: nothing gets out of this sandbox` and the start goes on. `-dind` and `-qemu` do not
+  have it.
+- `egress-route.sh` and `tests/test-egress-route.sh` (run with the unit tests in the `kata` workflow).
+
 ## 0.14.2
 
 ### Fixed

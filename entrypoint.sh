@@ -8,6 +8,14 @@ FRP_SERVER_PORT=${FRP_SERVER_PORT:-7000}
 # docker-gen renders frpc.tmpl from the environment, so the defaults must be exported
 export FRP_SERVER_ADDR FRP_SERVER_PORT
 
+# Default route via the egress gateway (EGRESS_GATEWAY), before anything uses the network. Not fatal: without a route
+# nothing gets out, which is the safe side, and the sandbox can still be reached. The script is only in the images that
+# p9m puts on a network without a default route (-sysbox, -kata): -dind and -qemu skip it.
+EGRESS_ROUTE="${EGRESS_ROUTE:-/usr/local/bin/egress-route.sh}"
+if [ -x "$EGRESS_ROUTE" ]; then
+    "$EGRESS_ROUTE" || echo "WARNING: no default route: nothing gets out of this sandbox" >&2
+fi
+
 # Validate instance name file
 if [ ! -f "$INSTANCE_NAME_FILE" ]; then
     echo "ERROR: Instance name file not found at $INSTANCE_NAME_FILE" >&2

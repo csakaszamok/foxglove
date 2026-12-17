@@ -29,6 +29,7 @@ RUN mkdir -p /p9m/bin /p9m/units \
  && rm -rf /tmp/frp.tar.gz "/tmp/frp_${FRP_VERSION}_linux_${TARGETARCH}"
 
 COPY vm/entrypoint.sh vm/frpc-base.sh vm/ssh-keys.sh vm/sshd-p9m.conf /p9m/
+COPY egress-route.sh /p9m/egress-route.sh
 COPY vm/units/ /p9m/units/
 COPY ssh-authorized-keys /p9m/bin/ssh-authorized-keys
 

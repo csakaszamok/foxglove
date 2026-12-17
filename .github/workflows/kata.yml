@@ -25,6 +25,7 @@ jobs:
         run: |
           sh tests/test-kata-prepare.sh
           sh tests/test-validation.sh
+          sh tests/test-egress-route.sh
 
       - name: KVM on the runner
         run: |
