@@ -26,6 +26,7 @@ jobs:
           sh tests/test-kata-prepare.sh
           sh tests/test-validation.sh
           sh tests/test-egress-route.sh
+          sh tests/test-vm-entrypoint.sh
 
       - name: KVM on the runner
         run: |

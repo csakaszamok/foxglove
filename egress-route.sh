@@ -8,7 +8,7 @@ GW=${EGRESS_GATEWAY:-}
 # Four numbers with dots between, as ^[0-9]+(\.[0-9]+){3}$; checked without grep, which works a line at a time
 valid=no
 case "$GW" in
-    *[!0-9.]*) ;;
+    *[!0-9.]*|*.) ;;
     *)
         IFS=.
         # shellcheck disable=SC2086

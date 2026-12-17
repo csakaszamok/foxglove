@@ -49,7 +49,7 @@ else
 fi
 
 # Test: anything but an IPv4 address is refused without calling ip
-for bad in '1.1.1.1; reboot' '1.1.1' '1.1.1.1.1' 'a.b.c.d' '1.1.1.1 ' ' 1.1.1.1' '1.1.1.1
+for bad in '1.1.1.1; reboot' '1.1.1' '1.1.1.1.1' '1.1.1.1.' '.1.1.1.1' '1..1.1' 'a.b.c.d' '1.1.1.1 ' ' 1.1.1.1' '1.1.1.1
 2.2.2.2' '::1' '-h'; do
     EGRESS_GATEWAY=$bad run_er
     if [ "$rc" = 1 ] && [ -z "$calls" ] && [ -n "$err" ]; then
