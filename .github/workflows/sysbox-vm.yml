@@ -36,6 +36,12 @@ jobs:
       - name: Test
         run: IMAGE=foxglove:test-sysbox-vm RUN_OPTS=--runtime=sysbox-runc bash tests/test-vm.sh
 
+      - name: The inner dockerd gets time to stop (the -sysbox image)
+        if: ${{ !cancelled() }}
+        run: |
+          docker build -q -f Dockerfile.sysbox -t foxglove:sysbox-ci .
+          IMAGE=foxglove:sysbox-ci RUN_OPTS=--runtime=sysbox-runc bash tests/test-dockerd-stop.sh
+
       - name: sysbox logs on failure
         if: failure()
         run: sudo journalctl -u sysbox-mgr -u sysbox-fs --no-pager | tail -100
