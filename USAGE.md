@@ -84,13 +84,13 @@ these a sandbox's root can plant device nodes and setuid-root files on host volu
 
 **QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
 ```sh
-docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 180   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.13.2-qemu
+docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.13.2-qemu
 ```
 
 The container runs QEMU and virtiofsd; the sandbox (dockerd, frpc, sshd) runs in the guest. Everything the other
 variants mount at a path goes under `/vm/rootfs` here (`/vm/rootfs/etc/instance/name`, `/vm/rootfs/var/lib/docker`,
 `/vm/rootfs/etc/ssh/host-keys`, ...). Without `/dev/kvm` the container exits at once with an error: there is no
-software fallback. `--stop-timeout 180` gives the guest time to stop dockerd and its containers on `docker stop`.
+software fallback. `--stop-timeout 240` gives the guest time to stop dockerd and its containers on `docker stop`.
 
 - **Memory and CPUs:** the guest gets the container's memory limit less `VM_OVERHEAD_MB` (default 320, for QEMU and
   virtiofsd), and as many vCPUs as the CPU quota rounded up. `docker update` takes effect at the next start.
@@ -177,8 +177,10 @@ dashboard) away from the ports the apps publish.
 ## Stopping a sandbox
 
 On stop the inner Docker's dangling images and build cache are removed (images in use and tagged images stay), which
-can take up to 90 s, so give `docker stop` a longer grace period: `-t 120` (`stop_grace_period: 2m`), and `-t 180`
-(`3m`) for the `-qemu` variant, which also runs `fstrim` on its disk. Set `SLEEP_PRUNE=off` to skip the prune.
+can take up to 90 s. Then the inner dockerd stops its containers, each with its own stop timeout (Docker's default is
+10 s; `stop_grace_period` in a compose file), for up to 60 s in all. So give `docker stop` a longer grace period:
+`-t 180` (`stop_grace_period: 3m`), and `-t 240` (`4m`) for the `-qemu` variant, which also runs `fstrim` on its disk.
+Set `SLEEP_PRUNE=off` to skip the prune.
 
 ---
 
@@ -256,7 +258,7 @@ docker run -d --runtime=sysbox-runc \
   -v ./host-keys:/etc/ssh/host-keys \
   -v ./ports:/etc/p9m/ports:ro \
   -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var -v vm_opt:/opt -v vm_root:/root -v vm_home:/home -v vm_srv:/srv \
-  ghcr.io/csakaszamok/foxglove:0.14.1-sysbox-vm
+  ghcr.io/csakaszamok/foxglove:0.14.2-sysbox-vm
 ```
 
 - frpc publishes the readiness marker and the machine's SSH (`<name>.ssh`, port 22), and every frpc proxy file in

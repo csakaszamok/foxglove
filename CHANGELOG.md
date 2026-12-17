@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.14.2
+
+### Fixed
+- `-dind`, `-sysbox`, `-kata`, `-qemu`: on stop supervisord killed the inner dockerd after 10 s, as long as Docker gives
+  a container to stop by default, so a container that needs longer (a database writing its data out) was cut short. It
+  now waits up to 60 s. Give the sandbox a stop grace period of 3 minutes, `-qemu` 4 (USAGE).
+- `-qemu`: the guest tries for up to 10 s to unmount the inner disk when something still holds it, so that it is not left
+  to a journal replay at the next boot.
+- `tests/test-dockerd-stop.sh`, and `tests/qemu.sh`: a container that takes 20 s to stop finishes.
+
 ## 0.14.1
 
 ### Fixed

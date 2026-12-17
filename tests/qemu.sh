@@ -84,7 +84,7 @@ wait_guest() { # until ssh through frps, p9m-vm-exec and the inner dockerd answe
 }
 run_sandbox() { # inner disk size in MiB; only --device /dev/kvm, as a p9m sandbox gets it
   docker run -d --name "$NAME" --network "$P-net" --device /dev/kvm \
-    --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --stop-timeout 180 \
+    --memory 2g --memory-swap 2g --cpus 2 --pids-limit 4096 --stop-timeout 240 \
     -e FRP_SERVER_ADDR="$P-frps" -e FRP_SERVER_PORT=65000 -e FRP_TOKEN=test-token -e BASE_DOMAIN=lvh.me \
     -e VM_DOCKER_DISK_MB="$1" \
     -v "$W/name:/vm/rootfs/etc/instance/name:ro" \
