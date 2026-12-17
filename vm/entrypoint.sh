@@ -12,6 +12,13 @@ P9M_RUN_DIR=${P9M_RUN_DIR:-/run/p9m}
 UNIT_DIR=${P9M_UNIT_DIR:-/run/systemd/system}
 SSHD_DROPIN=${P9M_SSHD_DROPIN:-/etc/ssh/sshd_config.d/00-p9m.conf}
 
+# Default route via the egress gateway (EGRESS_GATEWAY), before anything uses the network. Not fatal: without a route
+# nothing gets out, which is the safe side, and the machine can still be reached.
+EGRESS_ROUTE=${EGRESS_ROUTE:-$P9M_DIR/egress-route.sh}
+if [ -x "$EGRESS_ROUTE" ]; then
+    "$EGRESS_ROUTE" || echo "WARNING: no default route: nothing gets out of this sandbox" >&2
+fi
+
 if [ ! -f "$INSTANCE_NAME_FILE" ]; then
     echo "ERROR: Instance name file not found at $INSTANCE_NAME_FILE" >&2
     echo "Mount it with: -v /path/to/name-file:$INSTANCE_NAME_FILE:ro" >&2
