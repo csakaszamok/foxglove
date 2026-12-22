@@ -84,7 +84,7 @@ these a sandbox's root can plant device nodes and setuid-root files on host volu
 
 **QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
 ```sh
-docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.13.2-qemu
+docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.15.1-qemu
 ```
 
 The container runs QEMU and virtiofsd; the sandbox (dockerd, frpc, sshd) runs in the guest. Everything the other
@@ -97,6 +97,10 @@ software fallback. `--stop-timeout 240` gives the guest time to stop dockerd and
 - **The inner Docker's data** is an ext4 disk image, `p9m-docker.img` in the `/var/lib/docker` volume, made sparse on
   first start at `VM_DOCKER_DISK_MB` (default 20480). Set a larger value and recreate the container to grow it; it is
   never shrunk. The inner `claude_secrets` volume is kept in the volume's `claude_secrets/` folder instead.
+  QEMU reads and writes the image with direct I/O (`cache=none`), so that a large image load does not fill the
+  container's memory limit with the host's page cache. Where the volume's filesystem refuses direct I/O, and on btrfs,
+  it goes through the page cache, a large load may get the VM killed, and the log has a `WARNING: no direct I/O` line:
+  keep Docker's data on ext4 or xfs.
 - **Commands in the guest:** `docker exec` runs next to QEMU, not in the guest. Use `p9m-vm-exec`, which takes
   `docker exec`'s main options and returns the command's exit code:
   ```sh

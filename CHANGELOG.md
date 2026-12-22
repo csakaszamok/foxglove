@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.15.1
+
+### Fixed
+- `-qemu`: loading a large image into the sandbox's Docker could get QEMU killed for memory. The inner disk's data went
+  through the host's page cache, which counts in the container's memory limit. QEMU now opens the disk with `cache=none`
+  (direct I/O); the guest's flushes reach the disk as before. Where the volume's filesystem refuses direct I/O, and on
+  btrfs, it works as before and the log has a `WARNING: no direct I/O` line. `VM_OVERHEAD_MB` stays 320.
+- `tests/test-start-vm.sh` (in the `qemu` workflow), and `tests/qemu.sh`: an 800 MB load stays clear of the limit.
+
+The other variants are the same as in 0.15.0.
+
 ## 0.15.0
 
 ### Added

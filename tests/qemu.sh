@@ -5,7 +5,7 @@
 #
 #   IMAGE=foxglove:qemu-ci bash tests/qemu.sh
 #
-# Makes and removes only its own containers, volumes and network (all named fgqemu-*). Needs ports 2022, 65075 and
+# Makes and removes only its own containers, volumes, network and image (all named fgqemu-*). Needs ports 2022, 65075 and
 # 65080 free on 127.0.0.1.
 set -u
 export MSYS_NO_PATHCONV=1
@@ -27,6 +27,7 @@ cleanup() {
   docker rm -f "$NAME" "$P-frps" "$P-nokvm" >/dev/null 2>&1
   docker volume rm "$P-docker" "$P-root" "$P-opt" "$P-home" "$P-srv" >/dev/null 2>&1
   docker network rm "$P-net" >/dev/null 2>&1
+  docker rmi "$P-big" >/dev/null 2>&1
   # host-keys holds files the guest wrote as root
   [ -z "$W" ] || { docker run --rm -v "$W:/w" alpine:3.22 rm -rf /w/host-keys >/dev/null 2>&1; rm -rf "$W"; }
 }
@@ -119,6 +120,8 @@ docker exec "$NAME" ps -o user,pid,args | cut -c1-200
 docker exec "$NAME" ps -o user,comm | grep -q '^qemu .*qemu-system' && pass "QEMU runs as the unprivileged user qemu" \
   || fail "QEMU does not run as qemu"
 docker exec "$NAME" sh -c 'grep -E "^Cap(Eff|Bnd)" /proc/1/status'
+drive=$(docker exec "$NAME" sh -c 'cat /proc/[0-9]*/cmdline 2>/dev/null | tr "\0" "\n"' | grep '^file=.*p9m-docker\.img')
+case "$drive" in *,cache=none,*) pass "the inner disk bypasses the host's page cache" ;; *) fail "the inner disk's options: $drive" ;; esac
 
 # --- 4. Through the tunnel: ssh into the guest, Docker in the VM ------------------------------------------------------
 wait_guest
@@ -374,7 +377,31 @@ else
   fail "no boot after an interrupted grow"; docker logs --tail 100 "$NAME"
 fi
 
-# --- 16. Sleep prunes in the guest and fstrim shrinks the disk image; the disk mounts clean at the next boot ---------
+# --- 16. A large image load stays clear of the container's memory limit ----------------------------------------------
+# Random data, so that all of it reaches the disk; streamed in the way p9m does it. Through the page cache the limit was
+# hit about once per MB loaded
+events() { docker exec "$NAME" awk -v k="$1" '$1 == k { print $2 }' /sys/fs/cgroup/memory.events; }
+if printf 'FROM alpine:3.22\nRUN head -c 800000000 /dev/urandom > /blob\n' | docker build -q -t "$P-big" - >/dev/null; then
+  started=$(docker inspect -f '{{.State.StartedAt}}' "$NAME")
+  max0=$(events max)
+  t=$(now)
+  docker save "$P-big" | timeout 180 docker exec -i "$NAME" p9m-vm-exec -i -- docker load; rc=$?
+  measure "docker load of 800 MB: $(since "$t") s (exit $rc)"
+  max1=$(events max) kills=$(events oom_kill)
+  peak=$(docker exec "$NAME" cat /sys/fs/cgroup/memory.peak 2>/dev/null)
+  measure "memory during the load: limit hit $((${max1:-0} - ${max0:-0})) times, oom_kill ${kills:-?}, peak $((${peak:-0} / 1048576)) MiB of 2048"
+  [ "$rc" = 0 ] && vexec -- docker image inspect "$P-big" >/dev/null 2>&1 \
+    && pass "a large image loads" || fail "docker load of a large image: exit $rc"
+  [ "$kills" = 0 ] && [ "$(docker inspect -f '{{.State.OOMKilled}} {{.State.StartedAt}}' "$NAME")" = "false $started" ] \
+    && pass "nothing was killed for memory" || fail "killed for memory: oom_kill ${kills:-?}, $(docker inspect -f '{{json .State}}' "$NAME")"
+  [ -n "$max0" ] && [ -n "$max1" ] && [ $((max1 - max0)) -le 100 ] \
+    && pass "the load hardly ever hits the memory limit" || fail "the load hit the memory limit: max ${max0:-?} -> ${max1:-?}"
+  vexec -- docker rmi "$P-big" >/dev/null 2>&1
+else
+  fail "could not build the image to load"
+fi
+
+# --- 17. Sleep prunes in the guest and fstrim shrinks the disk image; the disk mounts clean at the next boot ---------
 # A dangling image a container uses (must stay), an unused one and a build cache stage (must go), 100 MB of random
 # data each so that the host file's allocation visibly drops
 if gssh true 2>/dev/null; then
