@@ -1,5 +1,5 @@
 # The -qemu image (QEMU/KVM guest in an unprivileged container) on a runner with KVM: builds -kata, then -qemu from
-# it, and runs tests/qemu.sh.
+# it, and runs tests/qemu.sh. First start-vm.sh's unit tests, which need neither.
 name: qemu
 
 on:
@@ -17,6 +17,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Unit tests
+        run: sh tests/test-start-vm.sh
 
       - name: KVM on the runner
         run: |

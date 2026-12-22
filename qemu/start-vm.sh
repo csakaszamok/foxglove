@@ -119,6 +119,20 @@ else
   fi
 fi
 
+# cache=none: through the host's page cache, a large image load fills the container's memory limit, and QEMU is killed.
+# QEMU does not start with it where the filesystem refuses O_DIRECT, so read one block that way first (4096: the
+# largest alignment QEMU itself tries). $img is a regular file here (checked above), and no guest runs to swap it.
+# Not on btrfs: the guest may change a page while it is being written, and older kernels then store a wrong checksum
+disk_cache=none
+if [ "$(stat -f -c %t "$img")" = 9123683e ]; then
+  disk_cache=writeback why="btrfs"
+elif ! why=$(asqemu dd if="$img" of=/dev/null bs=4096 count=1 iflag=direct 2>&1); then
+  disk_cache=writeback
+fi
+[ "$disk_cache" = none ] || log "WARNING: no direct I/O for the inner Docker's disk ($(echo "$why" | head -n 1)): \
+its data goes through the host's page cache, which counts in this container's memory, so loading a large image may get \
+the VM killed. Keep Docker's data on ext4 or xfs to avoid it"
+
 # --- virtiofsd -----------------------------------------------------------------------------------------------------
 vfsd=$(command -v virtiofsd || echo /usr/libexec/virtiofsd)
 # As the Kata runtime runs it:
@@ -161,7 +175,7 @@ qemu-system-x86_64 \
   -chardev socket,id=ctl,path="$RUN/ctl.sock",server=on,wait=off -device virtserialport,chardev=ctl,name=p9m.ctl \
   -device virtio-balloon-pci,free-page-reporting=on \
   -device virtio-rng-pci \
-  -drive file="$img",if=none,id=dd,format=raw,discard=unmap,detect-zeroes=unmap \
+  -drive file="$img",if=none,id=dd,format=raw,cache="$disk_cache",discard=unmap,detect-zeroes=unmap \
   -device virtio-blk-pci,drive=dd,serial=p9m-docker \
   -qmp unix:"$RUN/qmp.sock",server=on,wait=off \
   -no-reboot \
