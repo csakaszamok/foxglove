@@ -86,6 +86,12 @@ fi
 KATA_PREPARE="${KATA_PREPARE:-/usr/local/bin/kata-prepare.sh}"
 if [ -x "$KATA_PREPARE" ]; then "$KATA_PREPARE"; fi
 
+# docker:dind's own start puts a tmpfs on /tmp unless one is there. By then SSH works, and what a user had put in /tmp
+# would be hidden under it: so it is mounted here, before the programs start
+if [ -x /usr/local/bin/dockerd-entrypoint.sh ] && ! mountpoint -q /tmp; then
+    mount -t tmpfs none /tmp || echo "WARNING: no tmpfs on /tmp" >&2
+fi
+
 # The programs run under s6 (services/<name>/run), which starts one again when it ends. s6 keeps its state in the same
 # folders: they are made anew here, so nothing of an earlier run counts (a kill -9, a power cut). Links, because /run may
 # be mounted noexec. pid: for whoever has to stop this from outside (-qemu's guest)

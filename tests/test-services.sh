@@ -68,7 +68,9 @@ docker start "$P-held" >/dev/null
 if wait_for 12 ssh_frps true; then echo "MEASURE: SSH through frps $(ago "$t") s after docker start, dockerd held back"
     ssh_frps 'pgrep -x dockerd' >/dev/null && fail "dockerd was not held back: the test shows nothing" || pass "SSH through frps works before dockerd runs"
 else fail "no SSH through frps while dockerd is held back"; docker logs --tail 30 "$P-held"; fi
+ssh_frps 'echo early > /tmp/early'
 wait_for 60 ssh_frps docker info && pass "the inner Docker follows" || fail "the inner Docker did not follow"
+[ "$(ssh_frps cat /tmp/early 2>&1)" = early ] && pass "a file put in /tmp before dockerd ran is there" || fail "a file put in /tmp before dockerd ran is gone"
 docker rm -fv "$P-held" >/dev/null
 
 # --- 2. a stop during the start, of a new sandbox each time: as PID 1, and with Docker's small init (p9m's sysbox)

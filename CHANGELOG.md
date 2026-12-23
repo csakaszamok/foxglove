@@ -23,6 +23,7 @@ A sandbox starts faster: on `-sysbox`, SSH and Docker through frps come up about
   `p9m-vm-exec` comes from).
 - A stop during the first moments of a start was lost where the sandbox runs without an init (p9m's `-kata`), and Docker
   killed it after the whole grace period.
+- `-dind`, `-kata`: a file put in `/tmp` over SSH before the inner Docker had started was hidden once it did.
 - `-sysbox-vm`: every machine had the image's machine-id. Each now gets its own at its first start, and a machine made
   by an older image at its next one. Its log so far is kept. The image holds none any more.
 
