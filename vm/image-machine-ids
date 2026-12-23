@@ -1,0 +1,7 @@
+# The machine-ids of the published -sysbox-vm images, 0.14.0 to 0.15.1 in order; the image's build adds its own. Every
+# machine made from one of them had that same id: vm/machine-id.sh gives it one of its own.
+9aba1bc82ab44999b7fc86da22f0f4d8
+a30449d9d9ee40ec973a19b78cb0c55e
+b431563e2ab444ff9298456d997d8d61
+fb652f7fba7b42ee979eb47ce90b476e
+863372d4ca844e8e9abf5d8bddd81cc4

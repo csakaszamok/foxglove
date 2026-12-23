@@ -136,6 +136,21 @@ if [ "$(sys_state)" = running ]; then
 else
     fail "systemd is $(sys_state): $(docker exec "$VM" systemctl --failed --no-legend --plain 2>&1 | awk '{print $1}' | tr '\n' ' ')"
 fi
+echo "MEASURE: $(docker exec "$VM" systemd-analyze time 2>&1 | head -1)"
+# logind is not part of the boot, and there when asked for
+[ "$(docker exec "$VM" systemctl is-active systemd-logind)" = inactive ] && pass "logind is not started at boot" || fail "logind is $(docker exec "$VM" systemctl is-active systemd-logind)"
+out=$(docker exec "$VM" sh -c 'loginctl list-sessions --no-legend; echo rc=$?; systemctl is-active systemd-logind; systemctl is-system-running' 2>&1 | tail -3 | tr '\n' ' ')
+[ "$out" = "rc=0 active running " ] && pass "logind starts when it is asked for" || fail "logind on demand: $out"
+
+# --- a machine-id of its own, not the image's, the same one systemd, D-Bus and the journal use
+image_id=$(docker run --rm --runtime runc --entrypoint cat "$IMAGE" /etc/machine-id)
+own_id=$(docker exec "$VM" cat /etc/machine-id)
+if [ -n "$own_id" ] && [ "$own_id" != "$image_id" ] && [ "$(docker exec "$VM" cat /var/lib/dbus/machine-id)" = "$own_id" ] \
+    && [ "$(docker exec "$VM" journalctl -b -n1 -o json --output-fields=_MACHINE_ID | grep -o '"_MACHINE_ID":"[0-9a-f]*"' | cut -d'"' -f4)" = "$own_id" ]; then
+    pass "the machine has a machine-id of its own"
+else
+    fail "machine-id: image $image_id, machine $own_id"
+fi
 [ "$(docker exec "$VM" ps -p 1 -o comm= | tr -d ' ')" = systemd ] && pass "PID 1 is systemd" || fail "PID 1 is $(docker exec "$VM" ps -p 1 -o comm=)"
 docker exec "$VM" sh -c 'command -v dockerd' >/dev/null 2>&1 && fail "dockerd is in the image" || pass "no dockerd"
 
@@ -199,6 +214,7 @@ docker rm -f "$VM" >/dev/null
 start_vm "$VM" -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local $DISK
 wait_for 60 active || fail "not active after re-creation"
 out=$(keys_served)
+[ "$(docker exec "$VM" cat /etc/machine-id)" = "$own_id" ] && pass "a new container keeps the machine-id" || fail "the machine-id changed"
 [ "$out" = "ecdsa-sha2-nistp256 ssh-ed25519 ssh-rsa " ] && pass "host keys of an older image are all served" || fail "host keys of an older image: $out"
 [ "$(docker exec "$VM" cat /var/lib/docker/p9m-test 2>&1)" = kept ] && fail "/var/lib/docker was kept: correct p9m's docs" \
     || pass "/var/lib/docker is not kept across re-creation, as documented"
@@ -207,6 +223,30 @@ if [ "$(docker exec "$VM" cat /etc/p9m-test 2>&1)" = kept ] && docker exec "$VM"
 else
     fail "disk not kept across re-creation"
 fi
+
+# --- a machine made by an older image: it gets an id of its own at its first start on this one, then keeps it
+OLD_IMAGE=${OLD_IMAGE:-ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm}
+docker rm -f "$VM" >/dev/null
+docker volume rm "$P-etc" "$P-usr" "$P-var" >/dev/null
+docker pull -q "$OLD_IMAGE" >/dev/null
+new=$IMAGE; IMAGE=$OLD_IMAGE
+# shellcheck disable=SC2086
+start_vm "$VM" -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local $DISK
+wait_for 60 active || fail "the older image's machine is not active"
+old_id=$(docker exec "$VM" cat /etc/machine-id)
+docker exec "$VM" sh -c 'mkdir -p /var/log/journal; logger -t p9mtest from-before; journalctl --flush; journalctl --sync'
+docker stop -t 60 "$VM" >/dev/null; docker rm -f "$VM" >/dev/null
+IMAGE=$new
+# shellcheck disable=SC2086
+start_vm "$VM" -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local $DISK
+wait_for 60 active || fail "the older machine is not active on this image"
+wait_for 60 settled
+now_id=$(docker exec "$VM" cat /etc/machine-id)
+[ -n "$now_id" ] && [ "$now_id" != "$old_id" ] && [ "$(sys_state)" = running ] && pass "a machine of 0.15.0 gets a machine-id of its own, and runs" || fail "a machine of 0.15.0: $old_id, then $now_id, $(sys_state) $(docker exec "$VM" systemctl --failed --no-legend --plain 2>&1 | tr '\n' ' ')"
+docker exec "$VM" journalctl -t p9mtest --no-pager 2>&1 | grep -q from-before && pass "its log from before is still shown" || fail "its log from before is not shown"
+[ "$(docker exec "$VM" systemctl is-active systemd-logind)" = inactive ] && pass "logind is not started at its boot either" || fail "logind is started at boot in a machine of 0.15.0"
+docker restart -t 60 "$VM" >/dev/null; wait_for 60 active
+[ "$(docker exec "$VM" cat /etc/machine-id)" = "$now_id" ] && pass "and keeps it" || fail "the machine-id changed at a restart"
 
 # --- no FRP_TOKEN: the start stops with a message
 docker run --name "$VM-notoken" $RUN_OPTS --tmpfs /run -e BASE_DOMAIN=test.local \

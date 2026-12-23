@@ -70,6 +70,19 @@ for unit in sys-kernel-config.mount sys-kernel-debug.mount sys-kernel-tracing.mo
     ln -sf /dev/null "$UNIT_DIR/$unit"
 done
 
+# Not needed to start, and slow under load: logind waits for D-Bus and three modprobe units that can load nothing here.
+# It stays out of the boot (a link to /dev/null in .wants takes only that link away) and D-Bus starts it when a program
+# asks for it (loginctl, or a login where libpam-systemd is installed)
+ln -sf /dev/null "$UNIT_DIR/multi-user.target.wants/systemd-logind.service"
+for module in drm efi_pstore fuse; do
+    ln -sf /dev/null "$UNIT_DIR/modprobe@$module.service"
+done
+
+# A machine-id of its own. Not fatal: the machine works with the image's
+if [ -x "$P9M_DIR/machine-id.sh" ]; then
+    "$P9M_DIR/machine-id.sh" || echo "WARNING: this machine still has the image's machine-id" >&2
+fi
+
 # p9m's sshd settings; read first (00-), so they win over the user's own files in sshd_config.d
 mkdir -p "$(dirname "$SSHD_DROPIN")"
 cp "$P9M_DIR/sshd-p9m.conf" "$SSHD_DROPIN"

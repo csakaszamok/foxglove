@@ -27,6 +27,7 @@ jobs:
           bash tests/ci.sh test-validation sh tests/test-validation.sh
           bash tests/ci.sh test-wait-for-docker sh tests/test-wait-for-docker.sh
           bash tests/ci.sh test-sshd-prepare sh tests/test-sshd-prepare.sh
+          bash tests/ci.sh test-machine-id sh tests/test-machine-id.sh
           bash tests/ci.sh test-reload sh tests/test-reload.sh
           bash tests/ci.sh test-egress-route sh tests/test-egress-route.sh
           bash tests/ci.sh test-vm-entrypoint sh tests/test-vm-entrypoint.sh
