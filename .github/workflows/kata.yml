@@ -23,14 +23,11 @@ jobs:
 
       - name: Unit tests
         run: |
-          bash tests/ci.sh test-kata-prepare sh tests/test-kata-prepare.sh
-          bash tests/ci.sh test-validation sh tests/test-validation.sh
-          bash tests/ci.sh test-wait-for-docker sh tests/test-wait-for-docker.sh
-          bash tests/ci.sh test-sshd-prepare sh tests/test-sshd-prepare.sh
-          bash tests/ci.sh test-machine-id sh tests/test-machine-id.sh
-          bash tests/ci.sh test-reload sh tests/test-reload.sh
-          bash tests/ci.sh test-egress-route sh tests/test-egress-route.sh
-          bash tests/ci.sh test-vm-entrypoint sh tests/test-vm-entrypoint.sh
+          rc=0
+          for t in kata-prepare validation wait-for-docker sshd-prepare machine-id reload egress-route vm-entrypoint; do
+            bash tests/ci.sh "$t" sh "tests/test-$t.sh" || rc=1
+          done
+          exit $rc
 
       - name: KVM on the runner
         run: |
@@ -90,23 +87,24 @@ jobs:
         run: IMAGE=foxglove:kata-ci bash tests/ci.sh kata bash tests/test-kata.sh
 
       - name: Build the dind image
+        id: dind
         run: docker build -f Dockerfile.dind -t foxglove:dind-ci .
 
       # Each test also when another failed: one run shows all there is
       - name: The programs under s6 (dind)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dind.outcome == 'success' }}
         run: IMAGE=foxglove:dind-ci RUN_OPTS=--privileged bash tests/ci.sh "services, dind" bash tests/test-services.sh
 
       - name: Prune on stop (dind)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dind.outcome == 'success' }}
         run: IMAGE=foxglove:dind-ci RUN_OPTS=--privileged bash tests/ci.sh "prune, dind" bash tests/test-prune-on-stop.sh
 
       - name: The inner dockerd gets time to stop (dind)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dind.outcome == 'success' }}
         run: IMAGE=foxglove:dind-ci RUN_OPTS=--privileged bash tests/ci.sh "stop, dind" bash tests/test-dockerd-stop.sh
 
       - name: SSH, published ports, recovery (dind)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.dind.outcome == 'success' }}
         run: |
           rc=0
           for t in ssh private-ports sigkill-recovery; do

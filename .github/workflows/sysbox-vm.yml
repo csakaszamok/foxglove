@@ -37,11 +37,12 @@ jobs:
         run: IMAGE=foxglove:test-sysbox-vm RUN_OPTS=--runtime=sysbox-runc bash tests/ci.sh vm bash tests/test-vm.sh
 
       - name: The -sysbox image
+        id: sysbox
         if: ${{ !cancelled() }}
         run: docker build -q -f Dockerfile.sysbox -t foxglove:sysbox-ci .
 
       - name: The programs under s6, SSH, the stop, published ports, recovery (the -sysbox image)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.sysbox.outcome == 'success' }}
         run: |
           rc=0
           for t in services ssh prune-on-stop dockerd-stop private-ports sigkill-recovery; do
