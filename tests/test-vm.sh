@@ -251,6 +251,19 @@ docker exec "$VM" journalctl -t p9mtest --no-pager 2>&1 | grep -q from-before &&
 docker restart -t 60 "$VM" >/dev/null; wait_for 60 active
 [ "$(docker exec "$VM" cat /etc/machine-id)" = "$now_id" ] && pass "and keeps it" || fail "the machine-id changed at a restart"
 
+# --- somebody who lingers: their services run after a boot, which needs logind; without them it stays out again
+docker exec "$VM" sh -ec 'apt-get update -qq; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq libpam-systemd dbus-user-session >/dev/null
+    useradd -m ann; d=/home/ann/.config/systemd/user; mkdir -p $d/default.target.wants
+    printf "[Service]\nExecStart=/bin/sleep infinity\n[Install]\nWantedBy=default.target\n" > $d/anns.service
+    ln -s ../anns.service $d/default.target.wants/anns.service; chown -R ann: /home/ann; loginctl enable-linger ann' || fail "a user who lingers could not be made"
+anns() { docker exec "$VM" pgrep -u ann -x sleep >/dev/null; }
+docker restart -t 60 "$VM" >/dev/null; wait_for 60 active; wait_for 60 settled
+wait_for 30 anns && pass "the service of a user who lingers runs after a start" || { fail "the service of a user who lingers does not run"; docker exec "$VM" sh -c 'systemctl status systemd-logind "user@*" --no-pager | tail -30'; }
+[ "$(sys_state)" = running ] && pass "and no unit failed" || fail "with a user who lingers systemd is $(sys_state): $(docker exec "$VM" systemctl --failed --no-legend --plain | tr '\n' ' ')"
+docker exec "$VM" loginctl disable-linger ann
+docker restart -t 60 "$VM" >/dev/null; wait_for 60 active; wait_for 60 settled
+[ "$(docker exec "$VM" systemctl is-active systemd-logind)" = inactive ] && ! anns && pass "once nobody lingers logind is out of the start again" || fail "nobody lingers any more: logind is $(docker exec "$VM" systemctl is-active systemd-logind)"
+
 # --- no FRP_TOKEN: the start stops with a message
 docker run --name "$VM-notoken" $RUN_OPTS --tmpfs /run -e BASE_DOMAIN=test.local \
     -v "$WORK/instance/name:/etc/instance/name:ro" "$IMAGE" >"$WORK/notoken.log" 2>&1

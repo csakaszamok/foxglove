@@ -30,7 +30,7 @@ chmod +x "$TMPDIR/route"
 run_ep() {
     rm -rf "$TMPDIR/run" "$TMPDIR/route-ran" "$TMPDIR/init-ran"
     out=$(INSTANCE_NAME_FILE="$TMPDIR/etc/name" FRP_TOKEN=t BASE_DOMAIN=x.local P9M_DIR="$TMPDIR/p9m" \
-        P9M_RUN_DIR="$TMPDIR/run" P9M_UNIT_DIR="$TMPDIR/units" P9M_SSHD_DROPIN="$TMPDIR/sshd/00-p9m.conf" \
+        P9M_RUN_DIR="$TMPDIR/run" P9M_UNIT_DIR="$TMPDIR/units" P9M_SSHD_DROPIN="$TMPDIR/sshd/00-p9m.conf" P9M_LINGER_DIR="$TMPDIR/linger" \
         sh "$TMPDIR/entrypoint.sh" 2>&1)
     rc=$?
 }
@@ -66,6 +66,17 @@ cp "$TMPDIR/route" "$TMPDIR/p9m/egress-route.sh"
 (unset EGRESS_ROUTE; run_ep; [ "$rc" = 0 ] && [ -f "$TMPDIR/route-ran" ] && [ -f "$TMPDIR/init-ran" ]) \
     && pass "the default script is \$P9M_DIR/egress-route.sh" \
     || fail "default script path"
+
+# Test: logind stays out of the boot, but not where somebody lingers; and out again once nobody does. The units' folder
+# is the same one all along, as if /run had been kept
+logind="$TMPDIR/units/multi-user.target.wants/systemd-logind.service"
+run_ep; none=$(readlink "$logind")
+mkdir "$TMPDIR/linger"; run_ep; empty=$(readlink "$logind")
+touch "$TMPDIR/linger/ann"; run_ep; lingers=$(readlink "$logind")
+rm "$TMPDIR/linger/ann"; run_ep; again=$(readlink "$logind")
+[ "$none $empty $lingers $again" = "/dev/null /dev/null  /dev/null" ] \
+    && pass "logind is left out of the boot, but not where somebody lingers" \
+    || fail "logind's link: none=$none empty=$empty lingers=$lingers again=$again"
 
 echo "Results: $PASS passed, $FAIL failed"
 [ $FAIL -eq 0 ]

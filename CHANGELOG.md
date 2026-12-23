@@ -15,7 +15,8 @@ A sandbox starts faster: on `-sysbox`, SSH and Docker through frps come up about
   starting. The inner Docker is asked every 0.1 s whether it is up, not every 2 s.
 - All variants: only an ed25519 host key is made. RSA and ECDSA keys already in `/etc/ssh/host-keys` are served as before.
 - `-sysbox-vm`: `systemd-logind` starts when a program asks for it, not at boot, and three `modprobe@` units that can load
-  nothing in a container are masked. Under load the machine is `running` in about half the time.
+  nothing in a container are masked. Where a user lingers (`loginctl enable-linger`) logind still starts at boot, as their
+  services need it. Under load the machine is `running` in about half the time.
 
 ### Fixed
 - All variants: after a few failed sign-ins sshd locked out the address they came from. Through frps everyone comes from

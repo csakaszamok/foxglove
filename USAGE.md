@@ -294,6 +294,7 @@ docker run -d --runtime=sysbox-runc \
   (`apt upgrade`) are then the user's job, as on any VM; an image upgrade updates only p9m's parts under `/p9m`.
 - Each machine gets a machine-id of its own at its first start and keeps it (`/etc/machine-id`). A machine made from
   0.14.0 to 0.15.1 still has its image's, the same in all of them: it gets its own at its next start.
-- `systemd-logind` is not started at boot; D-Bus starts it when a program asks for it. To have it from the boot on:
+- `systemd-logind` is not started at boot; D-Bus starts it when a program asks for it. Where a user
+  lingers (`loginctl enable-linger`) it does start at boot, and their services with it. To have it from the boot on always:
   `mkdir -p /etc/systemd/system/multi-user.target.wants && ln -s /usr/lib/systemd/system/systemd-logind.service
   /etc/systemd/system/multi-user.target.wants/`.

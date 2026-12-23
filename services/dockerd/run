@@ -5,14 +5,21 @@ read -r up _ < /proc/uptime; echo "${up%.*}" > started # for the finish script
 cd /
 # In the docker:dind images s6 watches docker-init, dockerd's parent. When that alone was killed, its dockerd still runs:
 # a second one beside it would take its socket. So it ends first, with the 60 s of any stop. A stop of the sandbox that
-# comes meanwhile waits for it too
-if pkill -TERM -x dockerd; then
+# comes meanwhile waits for it too. Only one of the sandbox itself counts: a dockerd in one of its containers is seen from
+# here too, in a pid namespace of its own
+own=$(readlink /proc/self/ns/pid)
+dockerds() { for pid in $(pgrep -x dockerd); do [ "$(readlink "/proc/$pid/ns/pid")" != "$own" ] || echo "$pid"; done; }
+pids=$(dockerds)
+if [ -n "$pids" ]; then
+    # shellcheck disable=SC2086
+    kill -TERM $pids
     echo "foxglove: a dockerd without its parent still runs: ending it first"
     stop=
     trap 'stop=1' TERM
     i=0
-    while pgrep -x dockerd >/dev/null; do
-        [ "$i" -lt 60 ] || pkill -KILL -x dockerd
+    while pids=$(dockerds); [ -n "$pids" ]; do
+        # shellcheck disable=SC2086
+        [ "$i" -lt 60 ] || kill -KILL $pids
         sleep 1; i=$((i + 1))
     done
     trap - TERM

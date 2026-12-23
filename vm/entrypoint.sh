@@ -11,6 +11,7 @@ P9M_DIR=${P9M_DIR:-/p9m}
 P9M_RUN_DIR=${P9M_RUN_DIR:-/run/p9m}
 UNIT_DIR=${P9M_UNIT_DIR:-/run/systemd/system}
 HOST_KEY_DIR=${SSH_HOST_KEY_DIR:-/etc/ssh/host-keys}
+LINGER_DIR=${P9M_LINGER_DIR:-/var/lib/systemd/linger}
 SSHD_DROPIN=${P9M_SSHD_DROPIN:-/etc/ssh/sshd_config.d/00-p9m.conf}
 
 # Default route via the egress gateway (EGRESS_GATEWAY), before anything uses the network. Not fatal: without a route
@@ -72,8 +73,13 @@ done
 
 # Not needed to start, and slow under load: logind waits for D-Bus and three modprobe units that can load nothing here.
 # It stays out of the boot (a link to /dev/null in .wants takes only that link away) and D-Bus starts it when a program
-# asks for it (loginctl, or a login where libpam-systemd is installed)
-ln -sf /dev/null "$UNIT_DIR/multi-user.target.wants/systemd-logind.service"
+# asks for it (loginctl, or a login where libpam-systemd is installed). Not where somebody lingers (loginctl
+# enable-linger): logind is what starts their services at boot, and nothing would ask for it
+if [ -z "$(ls -A "$LINGER_DIR" 2>/dev/null)" ]; then
+    ln -sf /dev/null "$UNIT_DIR/multi-user.target.wants/systemd-logind.service"
+else
+    rm -f "$UNIT_DIR/multi-user.target.wants/systemd-logind.service"
+fi
 for module in drm efi_pstore fuse; do
     ln -sf /dev/null "$UNIT_DIR/modprobe@$module.service"
 done

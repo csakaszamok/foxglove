@@ -147,6 +147,20 @@ for s in $ALL; do
     else fail "$s killed: pid $old, then $(pid_of "$s")"; docker logs --tail 40 "$P-main"; fi
     docker logs "$P-main" 2>&1 | grep -q "foxglove: $s ended" && pass "$s: its end is in the log" || fail "$s: nothing in the log"
 done
+# dockerd killed while a container of the sandbox has a dockerd of its own: that one is not taken for the sandbox's
+wait_for 20 all_up main
+inner run -d --name dind --entrypoint sh "$INNER_IMAGE" -c 'printf "#!/bin/sh\nwhile :; do sleep 1; done\n" > /tmp/dockerd; chmod +x /tmp/dockerd; exec /tmp/dockerd' >/dev/null
+two() { [ "$(docker exec "$P-main" pgrep -x dockerd | wc -l)" = 2 ]; }
+wait_for 10 two || fail "no second dockerd to be seen: the test shows nothing"
+theirs=$(inner inspect -f '{{.State.Pid}}' dind)
+mine=$(docker exec "$P-main" pgrep -x dockerd | grep -vx "$theirs")
+n=$(docker logs "$P-main" 2>&1 | grep -c 'a dockerd without its parent')
+docker exec "$P-main" sh -c "kill -9 $mine; sleep 0.2; kill -0 $theirs" || fail "the container's dockerd went with the sandbox's: the test shows nothing"
+if wait_for 30 all_up main && wait_for 30 inner info && [ "$(docker logs "$P-main" 2>&1 | grep -c 'a dockerd without its parent')" = "$n" ]; then
+    pass "a dockerd in a container is not taken for the sandbox's own"
+else fail "a dockerd in a container is taken for the sandbox's own"; docker logs --tail 30 "$P-main"; fi
+inner rm -f dind >/dev/null
+
 # docker-init alone killed, where dockerd runs below it: its dockerd lives on, and must be gone before the next one starts
 old=$(pid_of dockerd); orphan=$(docker exec "$P-main" pgrep -x dockerd)
 if [ "$old" = "$orphan" ]; then echo "      no docker-init above dockerd in this image"
