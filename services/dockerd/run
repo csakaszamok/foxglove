@@ -3,6 +3,21 @@
 # more. timeout-kill gives it 60 s (Docker's own 10 s cut its containers short).
 read -r up _ < /proc/uptime; echo "${up%.*}" > started # for the finish script
 cd /
+# In the docker:dind images s6 watches docker-init, dockerd's parent. When that alone was killed, its dockerd still runs:
+# a second one beside it would take its socket. So it ends first, with the 60 s of any stop. A stop of the sandbox that
+# comes meanwhile waits for it too
+if pkill -TERM -x dockerd; then
+    echo "foxglove: a dockerd without its parent still runs: ending it first"
+    stop=
+    trap 'stop=1' TERM
+    i=0
+    while pgrep -x dockerd >/dev/null; do
+        [ "$i" -lt 60 ] || pkill -KILL -x dockerd
+        sleep 1; i=$((i + 1))
+    done
+    trap - TERM
+    [ -z "$stop" ] || exit 0
+fi
 /usr/local/bin/cleanup-stale-docker.sh
 # docker:dind's own start where the image has it (-dind, -kata); -sysbox runs plain dockerd
 [ -x /usr/local/bin/dockerd-entrypoint.sh ] && exec /usr/local/bin/dockerd-entrypoint.sh

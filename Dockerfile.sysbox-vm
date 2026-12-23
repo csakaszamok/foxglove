@@ -35,10 +35,14 @@ COPY ssh-authorized-keys /p9m/bin/ssh-authorized-keys
 
 # sshd runs AuthorizedKeysCommand only from root-owned, not group/world-writable paths
 RUN sed -i 's/\r//' /p9m/*.sh /p9m/image-machine-ids /p9m/sshd-p9m.conf /p9m/units/* /p9m/bin/ssh-authorized-keys \
- && grep -xE '[0-9a-f]{32}' /etc/machine-id >> /p9m/image-machine-ids \
  && chown -R root:root /p9m \
  && chmod 755 /p9m /p9m/bin /p9m/units /p9m/*.sh /p9m/bin/* \
  && chmod 644 /p9m/sshd-p9m.conf /p9m/image-machine-ids /p9m/units/*
+
+# No machine-id in the image, or all its machines would share it: systemd makes one where the file is empty. Not missing:
+# that would be a first boot to systemd, which then sets every unit back to its preset. D-Bus's is a link, or systemd
+# would take the image's from there
+RUN : > /etc/machine-id && mkdir -p /var/lib/dbus && ln -sf /etc/machine-id /var/lib/dbus/machine-id
 
 # systemd's own signal to shut down cleanly
 STOPSIGNAL SIGRTMIN+3

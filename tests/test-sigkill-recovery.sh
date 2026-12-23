@@ -36,7 +36,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-has_proxies() { docker exec "$FOX" grep -q '^\[\[proxies\]\]' /etc/frpc/frpc.toml 2>/dev/null; }
+# The app's own proxy: the sandbox's SSH and Docker are there from the start
+has_proxy() { docker exec "$FOX" grep -qF "name = \"$INSTANCE-web-port8080\"" /etc/frpc/frpc.toml 2>/dev/null; }
 
 app_reachable() {
     docker run --rm --network "$NET" --entrypoint wget "$IMAGE" \
@@ -57,10 +58,10 @@ wait_for() {
 
 check_recovered() {
     local label=$1 t
-    if t=$(wait_for "$RECOVERY_TIMEOUT" has_proxies); then
-        pass "$label: frpc.toml has [[proxies]] after ${t}s"
+    if t=$(wait_for "$RECOVERY_TIMEOUT" has_proxy); then
+        pass "$label: frpc.toml has the app's proxy after ${t}s"
     else
-        fail "$label: frpc.toml has no [[proxies]] after ${RECOVERY_TIMEOUT}s"
+        fail "$label: frpc.toml has no proxy for the app after ${RECOVERY_TIMEOUT}s"
         docker exec "$FOX" cat /etc/frpc/frpc.toml
         docker logs "$FOX" 2>&1 | grep -iE 'docker-gen|docker endpoint|Watching|Generated|socket|daemon' | tail -15
     fi

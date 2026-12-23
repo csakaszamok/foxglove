@@ -1,5 +1,8 @@
 #!/bin/sh
 set -e
+# As PID 1 without an init (p9m's -kata) this shell would never see a stop: the kernel drops a signal PID 1 has no
+# handler for. s6-svscan sets its own at the end
+trap 'exit 143' TERM INT
 
 INSTANCE_NAME_FILE=${INSTANCE_NAME_FILE:-/etc/instance/name}
 FRPC_CONFIG_DIR=${FRPC_CONFIG_DIR:-/etc/frpc}
@@ -95,8 +98,8 @@ for dir in "$SERVICES_DIR"/*/; do
     mkdir "$RUN_DIR/services/$name"
     ln -s "$SERVICES_DIR/$name/run" "$SERVICES_DIR/$name/timeout-kill" "$RUN_DIR/services/$name/"
     ln -s /usr/local/bin/service-finish.sh "$RUN_DIR/services/$name/finish"
-    # finish may pause for 5 s; s6 would end it after 5
-    echo 10000 > "$RUN_DIR/services/$name/timeout-finish"
+    # finish may pause for 30 s; s6 would end it after 5
+    echo 40000 > "$RUN_DIR/services/$name/timeout-finish"
 done
 for signal in SIGTERM SIGINT SIGQUIT; do
     ln -s /usr/local/bin/service-stop.sh "$RUN_DIR/services/.s6-svscan/$signal"

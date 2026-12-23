@@ -4,6 +4,8 @@
 #   - each program, killed with SIGKILL, is started again and the sandbox works as before
 #   - a program that fails at once each time is tried again with a growing pause, and the rest works meanwhile
 #   - a stop during the start ends the sandbox, soon and with nothing left running
+#   - a stop kills a program that does not end by itself, after its timeout-kill
+#   - while frps is away frpc is tried less and less often, and is back within 30 s once frps is
 #   - after a kill -9 of everything a start brings all of it back
 #
 # Runs against the host Docker daemon. Usage:
@@ -22,14 +24,14 @@ PASS=0 FAIL=0
 pass() { echo "PASS: $1"; PASS=$((PASS + 1)); }
 fail() { echo "FAIL: $1"; FAIL=$((FAIL + 1)); }
 W=$(mktemp -d)
-trap 'docker rm -fv "$P-main" "$P-held" "$P-bad" "$P-early" "$FRPS" "$P-client" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; rm -rf "$W"' EXIT
+trap 'docker rm -fv "$P-main" "$P-held" "$P-bad" "$P-early" "$P-deaf" "$P-away" "$FRPS" "$P-client" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1; rm -rf "$W"' EXIT
 wait_for() { local end=$(($(date +%s) + $1)); shift; until "$@" >/dev/null 2>&1; do [ "$(date +%s)" -ge "$end" ] && return 1; sleep 0.2; done; }
 ago() { awk -v a="$1" -v b="$(date +%s.%N)" 'BEGIN { printf "%.1f", b - a }'; }
 
-# new <name>: a sandbox, not started, with Docker's small init as p9m runs it (a signal during the entrypoint counts)
+# new <name> [docker create options]: a sandbox, not started
 new() {
     # shellcheck disable=SC2086
-    docker create --init --name "$P-$1" --network "$NET" $RUN_OPTS -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 \
+    docker create ${2:-} --name "$P-$1" --network "$NET" $RUN_OPTS -e FRP_SERVER_ADDR="$FRPS" -e FRP_SERVER_PORT=7000 \
         -e FRP_TOKEN=t -e BASE_DOMAIN=test.local "$IMAGE" >/dev/null || exit 2
     docker cp "$W/instance/." "$P-$1:/etc/instance" >/dev/null
 }
@@ -69,18 +71,18 @@ else fail "no SSH through frps while dockerd is held back"; docker logs --tail 3
 wait_for 60 ssh_frps docker info && pass "the inner Docker follows" || fail "the inner Docker did not follow"
 docker rm -fv "$P-held" >/dev/null
 
-# --- 2. a stop during the start. The sandbox is new each time, then the same one is stopped early again and again
-for d in 0 0.1 0.2 0.3 0.5 0.8 1.2; do
-    new early
+# --- 2. a stop during the start, of a new sandbox each time: as PID 1, and with Docker's small init (p9m's sysbox)
+for init in "" --init; do for d in 0 0.1 0.2 0.3 0.5 0.8 1.2; do
+    new early "$init"
     docker start "$P-early" >/dev/null; sleep "$d"
     t=$(date +%s.%N); docker stop -t 60 "$P-early" >/dev/null; took=$(ago "$t")
     code=$(docker inspect -f '{{.State.ExitCode}}' "$P-early")
     # 143: SIGTERM while the entrypoint still ran; else as after any stop
     case "$code" in 0|143) ok=1 ;; *) ok= ;; esac
-    [ -n "$ok" ] && awk -v s="$took" 'BEGIN { exit !(s < 20) }' && pass "a stop $d s after the start: $took s, exit code $code" \
-        || { fail "a stop $d s after the start: $took s, exit code $code"; docker logs --tail 20 "$P-early"; }
-    [ "$d" = 1.2 ] || docker rm -fv "$P-early" >/dev/null
-done
+    [ -n "$ok" ] && awk -v s="$took" 'BEGIN { exit !(s < 20) }' && pass "a stop $d s after the start ${init:-(no init)}: $took s, exit code $code" \
+        || { fail "a stop $d s after the start ${init:-(no init)}: $took s, exit code $code"; docker logs --tail 20 "$P-early"; }
+    [ "$init$d" = --init1.2 ] || docker rm -fv "$P-early" >/dev/null
+done; done
 docker start "$P-early" >/dev/null
 wait_for 60 all_up early && wait_for 60 docker exec "$P-early" docker info && pass "after an early stop it starts as usual" || fail "it does not start after an early stop"
 docker rm -fv "$P-early" >/dev/null
@@ -98,6 +100,31 @@ ssh_frps true && pass "SSH works without the inner Docker" || fail "no SSH witho
 t=$(date +%s.%N); docker stop -t 60 "$P-bad" >/dev/null; took=$(ago "$t"); code=$(docker inspect -f '{{.State.ExitCode}}' "$P-bad")
 [ "$code" = 0 ] && awk -v s="$took" 'BEGIN { exit !(s < 20) }' && pass "and it stops in $took s with exit code 0" || fail "its stop: $took s, exit code $code"
 docker rm -fv "$P-bad" >/dev/null
+
+# --- 3b. a program that ignores SIGTERM: killed after its timeout-kill (sshd's: 10 s), and the stop goes on
+new deaf
+printf '#!/bin/sh\ntrap "" TERM\necho deaf runs\nwhile :; do sleep 1; done\n' > "$W/deaf.sh"; chmod 755 "$W/deaf.sh"
+docker cp "$W/deaf.sh" "$P-deaf:/etc/foxglove/services/sshd/run" >/dev/null
+docker start "$P-deaf" >/dev/null
+wait_for 60 docker exec "$P-deaf" docker info
+docker logs "$P-deaf" 2>&1 | grep -q 'deaf runs' || fail "the deaf program does not run: the test shows nothing"
+t=$(date +%s.%N); docker stop -t 90 "$P-deaf" >/dev/null; took=$(ago "$t"); code=$(docker inspect -f '{{.State.ExitCode}}' "$P-deaf")
+log=$(docker logs "$P-deaf" 2>&1)
+if echo "$log" | grep -q 'foxglove: stopped: sshd (signal 9)' && echo "$log" | grep -q 'foxglove: stopped: dockerd (exit code 0)' \
+    && [ "$code" = 0 ] && awk -v s="$took" 'BEGIN { exit !(s >= 10 && s < 40) }'; then pass "a program that ignores SIGTERM is killed after 10 s, the rest ends by itself ($took s)"
+else fail "a program that ignores SIGTERM: $took s, exit code $code"; echo "$log" | tail -20; fi
+docker rm -fv "$P-deaf" >/dev/null
+
+# --- 3c. frps away at the start
+docker stop -t 5 "$FRPS" >/dev/null
+new away
+docker start "$P-away" >/dev/null
+sleep 45
+n=$(docker logs "$P-away" 2>&1 | grep -c 'foxglove: frpc ended')
+[ "$n" -ge 3 ] && [ "$n" -le 11 ] && pass "without frps frpc is tried less and less often ($n times in 45 s)" || { fail "without frps frpc was tried $n times in 45 s"; docker logs --tail 30 "$P-away"; }
+docker start "$FRPS" >/dev/null; t=$(date +%s.%N)
+wait_for 32 ssh_frps true && pass "it is back $(ago "$t") s after frps is" || { fail "not back 32 s after frps"; docker logs --tail 30 "$P-away"; }
+docker rm -fv "$P-away" >/dev/null
 
 # --- 4. each program killed in turn
 new main
@@ -118,6 +145,17 @@ for s in $ALL; do
     else fail "$s killed: pid $old, then $(pid_of "$s")"; docker logs --tail 40 "$P-main"; fi
     docker logs "$P-main" 2>&1 | grep -q "foxglove: $s ended" && pass "$s: its end is in the log" || fail "$s: nothing in the log"
 done
+# docker-init alone killed, where dockerd runs below it: its dockerd lives on, and must be gone before the next one starts
+old=$(pid_of dockerd); orphan=$(docker exec "$P-main" pgrep -x dockerd)
+if [ "$old" = "$orphan" ]; then echo "      no docker-init above dockerd in this image"
+else
+    wait_for 20 all_up main
+    docker exec "$P-main" kill -9 "$old"
+    if wait_for 90 docker exec "$P-main" sh -c "! kill -0 $orphan" && wait_for 60 all_up main && wait_for 30 inner info \
+        && [ "$(docker exec "$P-main" pgrep -x dockerd | wc -l)" = 1 ] && wait_for 30 app web-port8081; then
+        pass "docker-init killed: its dockerd ends first, then one new one runs"
+    else fail "docker-init killed: dockerd was $orphan, now $(docker exec "$P-main" pgrep -x dockerd | tr '\n' ' ')"; docker logs --tail 40 "$P-main"; fi
+fi
 inner run -d --name web2 -p 8082:80 "$INNER_IMAGE" >/dev/null
 wait_for 30 app web2-port8082 && pass "a new app gets its address after all that" || fail "a new app got no address"
 

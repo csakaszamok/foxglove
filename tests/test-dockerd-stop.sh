@@ -43,7 +43,9 @@ for _ in $(seq 1 20); do inner logs slow 2>/dev/null | grep -q ready && break; s
 t=$(date +%s)
 docker stop -t 180 "$FOX" >/dev/null
 dt=$(($(date +%s) - t))
-echo "MEASURE: docker stop took $dt s (exit $(docker inspect -f '{{.State.ExitCode}}' "$FOX"))"
+echo "MEASURE: docker stop took $dt s"
+code=$(docker inspect -f '{{.State.ExitCode}}' "$FOX")
+[ "$code" = 0 ] && pass "exit code 0" || fail "exit code $code"
 log=$(docker logs "$FOX" 2>&1)
 echo "$log" | grep -E "foxglove: stopp" | tail -3 | sed 's/^/      /'
 echo "$log" | grep -q 'foxglove: stopped: dockerd (exit code 0)' && pass "dockerd stopped by itself" || fail "no 'stopped: dockerd (exit code 0)' in the log"

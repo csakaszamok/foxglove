@@ -145,6 +145,8 @@ out=$(docker exec "$VM" sh -c 'loginctl list-sessions --no-legend; echo rc=$?; s
 # --- a machine-id of its own, not the image's, the same one systemd, D-Bus and the journal use
 image_id=$(docker run --rm --runtime runc --entrypoint cat "$IMAGE" /etc/machine-id)
 own_id=$(docker exec "$VM" cat /etc/machine-id)
+[ -z "$image_id" ] && pass "the image holds no machine-id" || fail "the image's machine-id: $image_id"
+docker exec "$VM" test -e /run/systemd/first-boot && fail "systemd takes a new machine's start for a first boot" || pass "no first boot to systemd: the units stay as the image has them"
 if [ -n "$own_id" ] && [ "$own_id" != "$image_id" ] && [ "$(docker exec "$VM" cat /var/lib/dbus/machine-id)" = "$own_id" ] \
     && [ "$(docker exec "$VM" journalctl -b -n1 -o json --output-fields=_MACHINE_ID | grep -o '"_MACHINE_ID":"[0-9a-f]*"' | cut -d'"' -f4)" = "$own_id" ]; then
     pass "the machine has a machine-id of its own"

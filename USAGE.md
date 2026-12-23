@@ -198,7 +198,8 @@ already there (images up to 0.15 made them) is served too.
 Whoever comes through frps comes from 127.0.0.1 as sshd sees it, so sshd's lockout of an address after failed sign-ins
 (`PerSourcePenalties`) skips 127.0.0.1: one stranger's failures would shut out the owner. A guesser is still slowed: no
 password is ever taken, a connection gets 6 tries (`MaxAuthTries`), and of the connections not signed in yet new ones
-are dropped at random from 10 and all from 100 (`MaxStartups`).
+are dropped at random from 10 and all from 100 (`MaxStartups`). On `-sysbox-vm` that also holds for a `Match` block of
+your own with `PasswordAuthentication yes`: whoever guesses that password meets no lockout.
 
 ---
 
@@ -260,7 +261,7 @@ prune-on-stop: up (pid ...) ... seconds
 sshd: up (pid ...) ... seconds
 ```
 A program that ends is started again; the log has a `foxglove: <name> ended (...), starting it again` line. One that
-ends at once each time waits longer before each new try, up to 5 s. To restart one yourself:
+ends at once each time waits longer before each new try, up to 5 s (frpc: 30 s). To restart one yourself:
 `docker exec foxglove s6-svc -r /run/foxglove/services/frpc`.
 
 ---
