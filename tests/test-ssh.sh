@@ -97,6 +97,8 @@ if ! wait_for 60 sshd_up "$FOX"; then
     fail "sshd did not come up"; docker logs "$FOX" 2>&1 | tail -30; exit 1
 fi
 wait_for 60 docker exec "$FOX" docker info >/dev/null 2>&1 || fail "inner dockerd did not come up"
+# Before the refused sign-ins below: after a few of them sshd takes no connection from the client's address for a while
+fp1=$(host_fp "$FOX")
 # the inner dockerd names itself after the sandbox container's hostname
 inner_name=$(docker exec "$FOX" hostname)
 
@@ -146,7 +148,6 @@ else
 fi
 
 # --- host key persists across container re-creation with the same mount
-fp1=$(host_fp "$FOX")
 docker rm -f "$FOX" >/dev/null
 start_fox "$FOX" \
     -v "$(winpath "$WORK/instance/authorized_keys"):/etc/instance/authorized_keys:ro" \
