@@ -159,9 +159,35 @@ if [ -n "$fp1" ] && [ "$fp1" = "$fp2" ]; then
 else
     fail "host key fingerprint changed ($fp1 -> $fp2)"
 fi
-ls "$WORK/host-keys" | grep -q '^ssh_host_rsa_key$' && ls "$WORK/host-keys" | grep -q '^ssh_host_ecdsa_key$' \
-    && pass "ed25519/rsa/ecdsa host keys written to the mounted dir" \
+[ "$(ls "$WORK/host-keys" | tr '\n' ' ')" = "ssh_host_ed25519_key ssh_host_ed25519_key.pub " ] \
+    && pass "only an ed25519 host key is made, in the mounted dir" \
     || fail "host keys in mounted dir (got: $(ls "$WORK/host-keys"))"
+
+# --- a sandbox from an older image has RSA and ECDSA keys too: a client that knows only its RSA key still connects
+docker exec "$FOX" sh -c 'cd /etc/ssh/host-keys && ssh-keygen -q -t rsa -N "" -f ssh_host_rsa_key && ssh-keygen -q -t ecdsa -N "" -f ssh_host_ecdsa_key && cat ssh_host_rsa_key.pub' > "$WORK/keys/known-rsa.pub"
+docker restart -t 60 "$FOX" >/dev/null
+wait_for 60 sshd_up "$FOX"
+out=$(client "echo \"$FOX \$(cut -d' ' -f1,2 /tmp/k/known-rsa.pub)\" > /tmp/kh; ssh -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512 -o BatchMode=yes -o LogLevel=ERROR -i /tmp/k/rotated root@$FOX echo ok" 2>&1)
+got=$(client "ssh-keyscan $FOX 2>/dev/null" | awk '{print $2}' | sort | tr '\n' ' ')
+if [ "$out" = ok ] && [ "$got" = "ecdsa-sha2-nistp256 ssh-ed25519 ssh-rsa " ] && [ "$(host_fp "$FOX")" = "$fp1" ]; then
+    pass "host keys of an older image are all served"
+else
+    fail "host keys of an older image (ssh: $out, served: $got)"
+fi
+
+# --- failed sign-ins through the tunnel come from 127.0.0.1: they lock nobody out. From another address they do
+cat > "$WORK/keys/penalty.sh" <<'EOS'
+O="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o ConnectTimeout=5 -o LogLevel=ERROR -o IdentitiesOnly=yes"
+i=0; while [ $i -lt 12 ]; do ssh $O -i "$1/wrong" root@"$2" true >/dev/null 2>&1; i=$((i + 1)); done
+ssh $O -i "$1/rotated" root@"$2" echo ok 2>&1
+EOS
+docker exec "$FOX" mkdir -p /tmp/k
+docker cp "$(winpath "$WORK/keys")/." "$FOX:/tmp/k" >/dev/null
+docker exec "$FOX" sh -c 'chown -R root /tmp/k && chmod 600 /tmp/k/*'
+out=$(docker exec "$FOX" sh /tmp/k/penalty.sh /tmp/k 127.0.0.1)
+[ "$out" = ok ] && pass "12 failed sign-ins from 127.0.0.1 do not lock it out" || fail "after failed sign-ins from 127.0.0.1 (got: $out)"
+out=$(client "sh /tmp/k/penalty.sh /tmp/k $FOX")
+[ "$out" != ok ] && pass "another address is still locked out after 12" || fail "another address is not locked out: this test shows nothing"
 
 # --- no authorized_keys and no host-keys mount: sandbox starts, sshd runs, nobody in
 start_fox "$FOX_NOKEYS"

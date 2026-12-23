@@ -3,10 +3,9 @@ Port 22
 ListenAddress 0.0.0.0
 
 # Host keys live in /etc/ssh/host-keys (p9m mounts a writable dir there so
-# fingerprints survive container re-creation); entrypoint.sh generates them.
+# fingerprints survive container re-creation). sshd-prepare.sh makes the ed25519 key,
+# and adds a line for each other key an older image left there.
 HostKey /etc/ssh/host-keys/ssh_host_ed25519_key
-HostKey /etc/ssh/host-keys/ssh_host_rsa_key
-HostKey /etc/ssh/host-keys/ssh_host_ecdsa_key
 
 PubkeyAuthentication yes
 PasswordAuthentication no
@@ -21,6 +20,11 @@ PermitEmptyPasswords no
 AuthorizedKeysFile none
 AuthorizedKeysCommand /usr/local/bin/ssh-authorized-keys
 AuthorizedKeysCommandUser root
+
+# Everyone who comes through the tunnel comes from 127.0.0.1 (frpc): sshd's lockout of an address after failed sign-ins
+# would let one stranger shut out the owner. What slows a guesser is that only keys sign in, that a connection gets
+# MaxAuthTries (6), and that new ones are dropped at random from 10 not signed in on, all from 100 (MaxStartups).
+PerSourcePenaltyExemptList 127.0.0.1
 
 AllowTcpForwarding yes
 X11Forwarding no

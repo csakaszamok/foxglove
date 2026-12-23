@@ -44,7 +44,7 @@ RUN apk add --no-cache qemu-system-x86_64 virtiofsd socat su-exec openssh-client
 COPY --from=kernel /vmlinuz /vm/vmlinuz
 # The guest's root: the -kata image as it is, plus a busybox init, the scripts it runs and the exec Match block for
 # its sshd (qemu/guest/). foxglove's sshd_config has no Include of its own: the guest's copy gets one, last, so the
-# Match block applies after the global settings
+# Match block applies after the global settings. 10.0.2.2 is where p9m-vm-exec's connections come from: never locked out
 COPY --from=sandbox / /vm/rootfs/
 COPY --chmod=755 qemu/guest/sbin/ /vm/rootfs/sbin/
 COPY qemu/guest/etc/inittab /vm/rootfs/etc/inittab
@@ -52,6 +52,8 @@ COPY qemu/guest/etc/ssh/sshd_config.d/ /vm/rootfs/etc/ssh/sshd_config.d/
 RUN ln -sf /bin/busybox /vm/rootfs/sbin/init \
  && printf '127.0.0.1 localhost\n::1 localhost\n' > /vm/rootfs/etc/hosts \
  && printf '\nInclude /etc/ssh/sshd_config.d/*.conf\n' >> /vm/rootfs/etc/ssh/sshd_config \
+ && sed -i 's/^PerSourcePenaltyExemptList 127.0.0.1$/&,10.0.2.2/' /vm/rootfs/etc/ssh/sshd_config \
+ && grep -q '^PerSourcePenaltyExemptList .*,10.0.2.2$' /vm/rootfs/etc/ssh/sshd_config \
  && chmod 644 /vm/rootfs/etc/ssh/sshd_config.d/*.conf
 
 COPY --chmod=755 qemu/start-vm.sh /usr/local/bin/start-vm.sh

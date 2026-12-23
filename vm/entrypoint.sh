@@ -10,6 +10,7 @@ FRP_SERVER_PORT=${FRP_SERVER_PORT:-7000}
 P9M_DIR=${P9M_DIR:-/p9m}
 P9M_RUN_DIR=${P9M_RUN_DIR:-/run/p9m}
 UNIT_DIR=${P9M_UNIT_DIR:-/run/systemd/system}
+HOST_KEY_DIR=${SSH_HOST_KEY_DIR:-/etc/ssh/host-keys}
 SSHD_DROPIN=${P9M_SSHD_DROPIN:-/etc/ssh/sshd_config.d/00-p9m.conf}
 
 # Default route via the egress gateway (EGRESS_GATEWAY), before anything uses the network. Not fatal: without a route
@@ -72,5 +73,8 @@ done
 # p9m's sshd settings; read first (00-), so they win over the user's own files in sshd_config.d
 mkdir -p "$(dirname "$SSHD_DROPIN")"
 cp "$P9M_DIR/sshd-p9m.conf" "$SSHD_DROPIN"
+for type in rsa ecdsa; do
+    [ -s "$HOST_KEY_DIR/ssh_host_${type}_key" ] || sed -i "/^HostKey .*_${type}_key\$/d" "$SSHD_DROPIN"
+done
 
 exec /sbin/init

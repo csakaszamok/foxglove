@@ -198,6 +198,8 @@ out=$(vexec -- grep -rl p9m-exec.pub /etc/ssh)
     END { exit !(ok && !bad) }' /etc/ssh/sshd_config.d/p9m-exec.conf \
   && pass "only the sshd Match Address 10.0.2.2 block names the exec key" || fail "the exec key is named in: $out"
 cfg() { vexec -- sshd -T -C "addr=$1,user=root,host=x,laddr=10.0.2.15,lport=22" | tr A-Z a-z | grep -E '^authorizedkeys(file|command) ' | sort | tr '\n' ' '; }
+out=$(vexec -- sshd -T -C addr=127.0.0.1,user=root,host=x,laddr=10.0.2.15,lport=22 | grep -i '^persourcepenaltyexemptlist ' | cut -d' ' -f2)
+[ "$out" = 127.0.0.1,10.0.2.2 ] && pass "sshd locks out neither the tunnel nor p9m-vm-exec" || fail "exempt from sshd's lockout: $out"
 fwd=$(cfg 10.0.2.2) loc=$(cfg 127.0.0.1)
 echo "sshd from 10.0.2.2: $fwd"; echo "sshd from 127.0.0.1: $loc"
 case "$fwd" in "authorizedkeyscommand none authorizedkeysfile /etc/ssh/p9m-exec.pub ") pass "sshd takes only the exec key from 10.0.2.2" ;;

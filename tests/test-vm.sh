@@ -175,6 +175,18 @@ echo "$out" | grep -q 'Permission denied' && pass "wrong key refused" || fail "w
 out=$(client "ssh $SSH_OPTS -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive root@$VM true" 2>&1)
 echo "$out" | grep -q 'Permission denied (publickey)' && pass "password login not offered" || fail "password login (got: $out)"
 
+# --- failed sign-ins through the tunnel come from 127.0.0.1: they lock nobody out
+docker cp "$WORK/keys/." "$VM:/root/k" >/dev/null
+out=$(docker exec "$VM" sh -c 'chown -R root /root/k; chmod 700 /root/k; chmod 600 /root/k/*; O="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR -o IdentitiesOnly=yes"
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12; do ssh $O -i /root/k/wrong root@127.0.0.1 true >/dev/null 2>&1; done; ssh $O -i /root/k/good root@127.0.0.1 echo ok; rm -r /root/k' 2>&1)
+[ "$out" = ok ] && pass "12 failed sign-ins from 127.0.0.1 do not lock it out" || fail "after failed sign-ins from 127.0.0.1 (got: $out)"
+
+# --- the host keys: ed25519 only when new; those of an older image are served from the next start on
+keys_served() { client "ssh-keyscan $VM 2>/dev/null" | awk '{print $2}' | sort | tr '\n' ' '; }
+out=$(keys_served)
+[ "$out" = "ssh-ed25519 " ] && pass "only an ed25519 host key is made" || fail "host keys of a new machine: $out"
+docker exec "$VM" sh -c 'cd /etc/ssh/host-keys && ssh-keygen -q -t rsa -N "" -f ssh_host_rsa_key && ssh-keygen -q -t ecdsa -N "" -f ssh_host_ecdsa_key'
+
 # --- the disk survives a new container
 # /var/lib/docker: Sysbox mounts a folder of its own there (for a Docker inside), over the /var volume. p9m documents
 # that it is not kept; fail if that changes, so the docs are corrected
@@ -186,6 +198,8 @@ docker rm -f "$VM" >/dev/null
 # shellcheck disable=SC2086
 start_vm "$VM" -e FRP_TOKEN=$TOKEN -e BASE_DOMAIN=test.local $DISK
 wait_for 60 active || fail "not active after re-creation"
+out=$(keys_served)
+[ "$out" = "ecdsa-sha2-nistp256 ssh-ed25519 ssh-rsa " ] && pass "host keys of an older image are all served" || fail "host keys of an older image: $out"
 [ "$(docker exec "$VM" cat /var/lib/docker/p9m-test 2>&1)" = kept ] && fail "/var/lib/docker was kept: correct p9m's docs" \
     || pass "/var/lib/docker is not kept across re-creation, as documented"
 if [ "$(docker exec "$VM" cat /etc/p9m-test 2>&1)" = kept ] && docker exec "$VM" hello >/dev/null 2>&1; then
