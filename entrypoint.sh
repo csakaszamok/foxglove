@@ -83,4 +83,24 @@ fi
 KATA_PREPARE="${KATA_PREPARE:-/usr/local/bin/kata-prepare.sh}"
 if [ -x "$KATA_PREPARE" ]; then "$KATA_PREPARE"; fi
 
-exec supervisord -c /etc/supervisor/conf.d/supervisord.conf
+# The programs run under s6 (services/<name>/run), which starts one again when it ends. s6 keeps its state in the same
+# folders: they are made anew here, so nothing of an earlier run counts (a kill -9, a power cut). Links, because /run may
+# be mounted noexec. pid: for whoever has to stop this from outside (-qemu's guest)
+SERVICES_DIR=${FOXGLOVE_SERVICES_DIR:-/etc/foxglove/services}
+RUN_DIR=${FOXGLOVE_RUN_DIR:-/run/foxglove}
+rm -rf "$RUN_DIR"
+mkdir -p "$RUN_DIR/services/.s6-svscan"
+for dir in "$SERVICES_DIR"/*/; do
+    name=$(basename "$dir")
+    mkdir "$RUN_DIR/services/$name"
+    ln -s "$SERVICES_DIR/$name/run" "$SERVICES_DIR/$name/timeout-kill" "$RUN_DIR/services/$name/"
+    ln -s /usr/local/bin/service-finish.sh "$RUN_DIR/services/$name/finish"
+    # finish may pause for 5 s; s6 would end it after 5
+    echo 10000 > "$RUN_DIR/services/$name/timeout-finish"
+done
+for signal in SIGTERM SIGINT SIGQUIT; do
+    ln -s /usr/local/bin/service-stop.sh "$RUN_DIR/services/.s6-svscan/$signal"
+done
+echo $$ > "$RUN_DIR/pid"
+
+exec s6-svscan "$RUN_DIR/services" < /dev/null

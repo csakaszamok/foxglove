@@ -1,0 +1,9 @@
+#!/bin/sh
+# The inner Docker. At a stop dockerd waits for its containers: 15 s, or the longest stop timeout among them and 5 s
+# more. timeout-kill gives it 60 s (Docker's own 10 s cut its containers short).
+read -r up _ < /proc/uptime; echo "${up%.*}" > started # for the finish script
+cd /
+/usr/local/bin/cleanup-stale-docker.sh
+# docker:dind's own start where the image has it (-dind, -kata); -sysbox runs plain dockerd
+[ -x /usr/local/bin/dockerd-entrypoint.sh ] && exec /usr/local/bin/dockerd-entrypoint.sh
+exec dockerd

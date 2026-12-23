@@ -1,0 +1,4 @@
+#!/bin/sh
+read -r up _ < /proc/uptime; echo "${up%.*}" > started # for the finish script
+cd /
+exec /usr/sbin/sshd -D -e

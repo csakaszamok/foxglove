@@ -5,8 +5,9 @@ ARG FRP_VERSION=0.61.0
 ARG DOCKER_GEN_VERSION=0.14.7
 ARG TARGETARCH=amd64
 
-# docker:dind ships openssh-client; --upgrade keeps it in step with openssh-server
-RUN apk add --no-cache --upgrade supervisor wget openssh-client openssh-server openssh-keygen bash \
+# docker:dind ships openssh-client; --upgrade keeps it in step with openssh-server. s6 runs the programs. python3 came
+# with supervisor until 0.15: users' own scripts may need it
+RUN apk add --no-cache --upgrade s6 python3 wget openssh-client openssh-server openssh-keygen bash \
     curl git jq less ca-certificates ripgrep \
  && sed -i '/^root:/s|:[^:]*$|:/bin/bash|' /etc/passwd
 
@@ -23,9 +24,10 @@ RUN wget -q "https://github.com/nginx-proxy/docker-gen/releases/download/${DOCKE
     && tar -xzf /tmp/docker-gen.tar.gz -C /usr/local/bin \
     && rm /tmp/docker-gen.tar.gz
 
-RUN mkdir -p /etc/frpc /etc/supervisor/conf.d /etc/ssh/host-keys
+RUN mkdir -p /etc/frpc /etc/ssh/host-keys
 
-COPY supervisord.conf /etc/supervisor/conf.d/supervisord.conf
+COPY services/ /etc/foxglove/services/
+COPY service-finish.sh service-stop.sh /usr/local/bin/
 COPY frpc.tmpl /etc/frpc/frpc.tmpl
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY wait-for-docker.sh /usr/local/bin/wait-for-docker.sh
@@ -39,6 +41,8 @@ COPY ssh-authorized-keys /usr/local/bin/ssh-authorized-keys
 COPY sshd_config /etc/ssh/sshd_config
 
 RUN sed -i 's/\r//' \
+    /etc/foxglove/services/*/* \
+    /usr/local/bin/service-*.sh \
     /usr/local/bin/entrypoint.sh \
     /usr/local/bin/prune-on-stop.sh \
     /usr/local/bin/wait-for-docker.sh \
@@ -50,6 +54,8 @@ RUN sed -i 's/\r//' \
     /usr/local/bin/ssh-authorized-keys \
     /etc/ssh/sshd_config \
  && chmod +x \
+    /etc/foxglove/services/*/run \
+    /usr/local/bin/service-*.sh \
     /usr/local/bin/entrypoint.sh \
     /usr/local/bin/wait-for-docker.sh \
     /usr/local/bin/frpc-reload.sh \

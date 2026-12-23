@@ -1,0 +1,5 @@
+#!/bin/sh
+# The tunnel. It does not wait for Docker: its first frpc.toml comes from the entrypoint, later ones from docker-gen
+read -r up _ < /proc/uptime; echo "${up%.*}" > started # for the finish script
+cd /
+exec frpc -c /etc/frpc/frpc.toml

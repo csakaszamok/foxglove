@@ -6,7 +6,7 @@ IMAGE=${IMAGE:?set IMAGE to the foxglove image under test}
 echo "==> Tools in $IMAGE"
 docker run --rm --entrypoint sh "$IMAGE" -c '
   set -e
-  for t in curl wget git jq less rg ssh bash; do
+  for t in curl wget git jq less rg ssh bash python3; do
     command -v "$t" >/dev/null || { echo "FAIL: $t is missing"; exit 1; }
   done
   curl --version | head -1

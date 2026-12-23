@@ -329,7 +329,7 @@ if wait_exit 120; then
   out=$(docker logs --since "$since" "$NAME" 2>&1)
   echo "$out" | grep -E 'FATAL|setup failed'
   echo "$out" | grep -q "p9m-vm-setup: FATAL: could not hold docker_data's claude_secrets folder" \
-    && echo "$out" | grep -q 'p9m-vm-run: setup failed' && ! echo "$out" | grep -q 'supervisord started' \
+    && echo "$out" | grep -q 'p9m-vm-run: setup failed' && ! echo "$out" | grep -q 'Waiting for Docker daemon' \
     && pass "without docker_data's claude_secrets folder the guest logs FATAL and powers off" \
     || fail "secrets folder setup failure: $(echo "$out" | tail -8 | tr -d "\r" | tr "\n" "|")"
 else
@@ -412,7 +412,7 @@ if gssh true 2>/dev/null; then
   gssh "docker run -d --name keep $dang sleep 1d" >/dev/null
   mk unused >/dev/null
   gssh "printf 'FROM alpine:3.22 AS junk\nRUN head -c 100000000 /dev/urandom > /junk\nFROM alpine:3.22\nRUN true\n' | docker build -q --target junk -" >/dev/null
-  # 20 s of work after SIGTERM, as a database may need: longer than supervisord's default wait for dockerd
+  # 20 s of work after SIGTERM, as a database may need: longer than Docker's default of 10 s
   gssh "docker run -d --name slow --stop-timeout 40 -v slow:/data alpine:3.22 sh -c 'trap \"sleep 20; echo done > /data/mark; exit 0\" TERM; while :; do sleep 1; done'" >/dev/null
   gssh sync
   sleep 2
@@ -424,8 +424,8 @@ if gssh true 2>/dev/null; then
   measure "sleep prune: docker stop took $(since "$t") s"
   log=$(docker logs --since "$ts" "$NAME" 2>&1 | tr -d '\r')
   echo "$log" | grep -E '\[p9m-prune\]|p9m-vm-stop' | sed 's/^/      /'
-  echo "$log" | grep -E "dockerd.*(SIGKILL|exit status)|waiting for dockerd" | tail -4 | sed 's/^/      /'
-  echo "$log" | grep -q "killing 'dockerd'" && fail "supervisord killed dockerd" || pass "supervisord did not kill dockerd"
+  echo "$log" | grep -E "foxglove: stopp" | tail -4 | sed 's/^/      /'
+  echo "$log" | grep -q 'foxglove: stopped: dockerd (exit code 0)' && pass "dockerd stopped by itself" || fail "no 'stopped: dockerd (exit code 0)' in the log"
   freed=$(echo "$log" | sed -n 's/^.*\[p9m-prune\] freed \([0-9.]*\)\([kKMG]*B\).*$/\1 \2/p' | tail -1)
   [ -n "$freed" ] && pass "the stop logs [p9m-prune] freed ${freed}" || fail "no [p9m-prune] freed line"
   echo "$log" | grep -q 'p9m-vm-stop: fstrim: .*trimmed' && pass "the stop logs p9m-vm-stop: fstrim: ... trimmed" || fail "no p9m-vm-stop: fstrim: ... trimmed line"

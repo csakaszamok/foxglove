@@ -1,7 +1,7 @@
 #!/bin/bash
 # Integration test: when a foxglove container is stopped, the inner dockerd gets the time its containers need. One that
 # takes 20 s to stop (with a stop timeout that allows it, like a database writing its data out) ends by itself, and
-# supervisord does not kill dockerd.
+# dockerd is not killed.
 #
 # Runs against the host Docker daemon. Usage:
 #   IMAGE=foxglove:dind-ci RUN_OPTS=--privileged bash tests/test-dockerd-stop.sh
@@ -45,9 +45,9 @@ docker stop -t 180 "$FOX" >/dev/null
 dt=$(($(date +%s) - t))
 echo "MEASURE: docker stop took $dt s (exit $(docker inspect -f '{{.State.ExitCode}}' "$FOX"))"
 log=$(docker logs "$FOX" 2>&1)
-echo "$log" | grep -E "dockerd.*(SIGKILL|exit status|SIGTERM)|stopped: dockerd" | tail -3 | sed 's/^/      /'
-echo "$log" | grep -q 'stopped: dockerd' && pass "supervisord logs that dockerd stopped" || fail "no 'stopped: dockerd' in the log"
-echo "$log" | grep -q "killing 'dockerd'" && fail "supervisord killed dockerd" || pass "supervisord did not kill dockerd"
+echo "$log" | grep -E "foxglove: stopp" | tail -3 | sed 's/^/      /'
+echo "$log" | grep -q 'foxglove: stopped: dockerd (exit code 0)' && pass "dockerd stopped by itself" || fail "no 'stopped: dockerd (exit code 0)' in the log"
+echo "$log" | grep -q 'stopped: .*(signal 9)' && fail "a program was killed" || pass "no program was killed"
 [ "$dt" -lt 60 ] && pass "the stop took less than 60 s" || fail "the stop took $dt s"
 
 docker start "$FOX" >/dev/null

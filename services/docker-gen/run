@@ -1,0 +1,5 @@
+#!/bin/sh
+read -r up _ < /proc/uptime; echo "${up%.*}" > started # for the finish script
+cd /
+/usr/local/bin/wait-for-docker.sh || exit 1
+exec docker-gen -notify /usr/local/bin/frpc-reload.sh -watch /etc/frpc/frpc.tmpl /etc/frpc/frpc.toml

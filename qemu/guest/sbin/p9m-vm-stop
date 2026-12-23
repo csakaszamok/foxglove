@@ -1,11 +1,11 @@
 #!/bin/sh
-# init's shutdown step: supervisord stops dockerd (which stops the inner containers) before init kills the rest.
+# init's shutdown step: s6 stops the programs, dockerd last (which stops the inner containers) before init kills the rest.
 # prune-on-stop runs first and may take up to 95 s, then dockerd up to 60 s, so wait up to 180 s; the guest is never
 # killed mid-write by a shorter wait. Then fstrim hands the freed blocks back to the host's sparse disk image, and the
 # inner disk is unmounted so that the next boot finds it clean. Nothing after the wait is fatal.
-pid=$(cat /tmp/supervisord.pid 2>/dev/null)
+pid=$(cat /run/foxglove/pid 2>/dev/null)
 if [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; then
-  echo "p9m-vm-stop: stopping supervisord ($pid)"
+  echo "p9m-vm-stop: stopping the sandbox's programs ($pid)"
   i=0
   while kill -0 "$pid" 2>/dev/null && [ "$i" -lt 360 ]; do sleep 0.5; i=$((i + 1)); done
 fi

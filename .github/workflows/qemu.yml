@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Unit tests
-        run: sh tests/test-start-vm.sh
+        run: bash tests/ci.sh start-vm sh tests/test-start-vm.sh
 
       - name: KVM on the runner
         run: |
@@ -37,4 +37,4 @@ jobs:
           docker image ls foxglove:qemu-ci
 
       - name: Integration test
-        run: IMAGE=foxglove:qemu-ci bash tests/qemu.sh
+        run: IMAGE=foxglove:qemu-ci bash tests/ci.sh qemu bash tests/qemu.sh

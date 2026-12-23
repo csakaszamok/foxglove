@@ -1,0 +1,5 @@
+#!/bin/sh
+# Sleeps until the sandbox stops, then cleans the inner Docker, within 95 s (its own limit)
+read -r up _ < /proc/uptime; echo "${up%.*}" > started # for the finish script
+cd /
+exec /usr/local/bin/prune-on-stop.sh

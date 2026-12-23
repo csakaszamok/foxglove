@@ -1,5 +1,5 @@
 #!/bin/sh
-# Prepare sshd before supervisord starts it: make sure host keys exist in
+# Prepare sshd before s6 starts it: make sure host keys exist in
 # $SSH_HOST_KEY_DIR (p9m mounts a writable dir there so fingerprints persist;
 # without a mount they land in the container's own filesystem).
 HOST_KEY_DIR=${SSH_HOST_KEY_DIR:-/etc/ssh/host-keys}

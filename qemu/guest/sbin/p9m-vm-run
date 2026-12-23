@@ -1,5 +1,5 @@
 #!/bin/sh
-# The sandbox itself: the -kata image's entrypoint (sshd keys, kata-prepare.sh, supervisord with dockerd, frpc,
+# The sandbox itself: the -kata image's entrypoint (sshd keys, kata-prepare.sh, s6 with dockerd, frpc,
 # docker-gen and sshd), with the environment the container was given (start-vm.sh writes /etc/p9m-vm.env on every
 # start). When it ends, the VM powers off, so the container exits and Docker's restart policy applies.
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

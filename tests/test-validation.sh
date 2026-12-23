@@ -8,14 +8,15 @@ fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 TMPDIR=$(mktemp -d)
 trap "rm -rf $TMPDIR" EXIT
 
-# Mock supervisord so entrypoint can complete without it
+# Mock s6-svscan so entrypoint can complete without it
 mkdir -p "$TMPDIR/bin"
-printf '#!/bin/sh\nexit 0\n' > "$TMPDIR/bin/supervisord"
-chmod +x "$TMPDIR/bin/supervisord"
+printf '#!/bin/sh\nexit 0\n' > "$TMPDIR/bin/s6-svscan"
+chmod +x "$TMPDIR/bin/s6-svscan"
 
 run_ep() {
     # FRPC_CONFIG_DIR overrides where entrypoint writes frpc.toml
-    PATH="$TMPDIR/bin:$PATH" FRPC_CONFIG_DIR="$TMPDIR/frpc" sh entrypoint.sh 2>&1
+    PATH="$TMPDIR/bin:$PATH" FRPC_CONFIG_DIR="$TMPDIR/frpc" FOXGLOVE_RUN_DIR="$TMPDIR/run" \
+        FOXGLOVE_SERVICES_DIR="$PWD/services" sh entrypoint.sh 2>&1
 }
 
 # Test: fails when instance name file missing
@@ -73,55 +74,67 @@ else
 fi
 
 # Test: FRP_SERVER_ADDR/PORT defaults are exported (docker-gen renders frpc.tmpl from env)
-printf '#!/bin/sh\nenv > "%s"\n' "$TMPDIR/env" > "$TMPDIR/bin/supervisord"
+printf '#!/bin/sh\nenv > "%s"\n' "$TMPDIR/env" > "$TMPDIR/bin/s6-svscan"
 result=$(unset FRP_SERVER_ADDR FRP_SERVER_PORT; INSTANCE_NAME_FILE="$TMPDIR/name" \
     FRP_TOKEN=secret BASE_DOMAIN=my.local \
     run_ep)
 if grep -q '^FRP_SERVER_ADDR=frps$' "$TMPDIR/env" && grep -q '^FRP_SERVER_PORT=7000$' "$TMPDIR/env"; then
-    pass "exports FRP_SERVER_ADDR/FRP_SERVER_PORT defaults to supervisord"
+    pass "exports FRP_SERVER_ADDR/FRP_SERVER_PORT defaults to s6"
 else
     fail "exports FRP_SERVER_ADDR/FRP_SERVER_PORT defaults (env: $(grep FRP_ "$TMPDIR/env"))"
 fi
 
-# Test: kata-prepare runs before supervisord and its failure stops startup
-printf '#!/bin/sh\ntouch "%s/supervisord-ran"\n' "$TMPDIR" > "$TMPDIR/bin/supervisord"
+# Test: kata-prepare runs before s6 and its failure stops startup
+printf '#!/bin/sh\ntouch "%s/s6-ran"\n' "$TMPDIR" > "$TMPDIR/bin/s6-svscan"
 printf '#!/bin/sh\ntouch "%s/kata-ran"\nexit 0\n' "$TMPDIR" > "$TMPDIR/kata-ok"
 printf '#!/bin/sh\ntouch "%s/kata-ran"\nexit 1\n' "$TMPDIR" > "$TMPDIR/kata-bad"
 chmod +x "$TMPDIR/kata-ok" "$TMPDIR/kata-bad"
-rm -f "$TMPDIR/supervisord-ran" "$TMPDIR/kata-ran"
+rm -f "$TMPDIR/s6-ran" "$TMPDIR/kata-ran"
 KATA_PREPARE="$TMPDIR/kata-ok" INSTANCE_NAME_FILE="$TMPDIR/name" \
     FRP_TOKEN=secret BASE_DOMAIN=my.local run_ep >/dev/null
 ok_rc=$?
-ok_ran=no; [ -f "$TMPDIR/supervisord-ran" ] && [ -f "$TMPDIR/kata-ran" ] && ok_ran=yes
-rm -f "$TMPDIR/supervisord-ran" "$TMPDIR/kata-ran"
+ok_ran=no; [ -f "$TMPDIR/s6-ran" ] && [ -f "$TMPDIR/kata-ran" ] && ok_ran=yes
+rm -f "$TMPDIR/s6-ran" "$TMPDIR/kata-ran"
 KATA_PREPARE="$TMPDIR/kata-bad" INSTANCE_NAME_FILE="$TMPDIR/name" \
     FRP_TOKEN=secret BASE_DOMAIN=my.local run_ep >/dev/null
 bad_rc=$?
 if [ $ok_rc -eq 0 ] && [ "$ok_ran" = yes ] && [ $bad_rc -ne 0 ] \
-    && [ -f "$TMPDIR/kata-ran" ] && [ ! -f "$TMPDIR/supervisord-ran" ]; then
-    pass "kata-prepare runs before supervisord and its failure stops startup"
+    && [ -f "$TMPDIR/kata-ran" ] && [ ! -f "$TMPDIR/s6-ran" ]; then
+    pass "kata-prepare runs before s6 and its failure stops startup"
 else
     fail "kata-prepare hook (ok_rc=$ok_rc ok_ran=$ok_ran bad_rc=$bad_rc)"
 fi
 
-# Test: egress-route runs before supervisord, its failure only warns, and a missing script is skipped
-printf '#!/bin/sh\ntouch "%s/supervisord-ran"\n' "$TMPDIR" > "$TMPDIR/bin/supervisord"
+# Test: egress-route runs before s6, its failure only warns, and a missing script is skipped
+printf '#!/bin/sh\ntouch "%s/s6-ran"\n' "$TMPDIR" > "$TMPDIR/bin/s6-svscan"
 printf '#!/bin/sh\ntouch "%s/route-ran"\nexit 1\n' "$TMPDIR" > "$TMPDIR/route-bad"
 chmod +x "$TMPDIR/route-bad"
-rm -f "$TMPDIR/supervisord-ran" "$TMPDIR/route-ran"
+rm -f "$TMPDIR/s6-ran" "$TMPDIR/route-ran"
 out=$(EGRESS_ROUTE="$TMPDIR/route-bad" INSTANCE_NAME_FILE="$TMPDIR/name" \
     FRP_TOKEN=secret BASE_DOMAIN=my.local run_ep)
 bad_rc=$?
-bad_ran=no; [ -f "$TMPDIR/route-ran" ] && [ -f "$TMPDIR/supervisord-ran" ] && bad_ran=yes
-rm -f "$TMPDIR/supervisord-ran"
+bad_ran=no; [ -f "$TMPDIR/route-ran" ] && [ -f "$TMPDIR/s6-ran" ] && bad_ran=yes
+rm -f "$TMPDIR/s6-ran"
 EGRESS_ROUTE="$TMPDIR/no-such-script" INSTANCE_NAME_FILE="$TMPDIR/name" \
     FRP_TOKEN=secret BASE_DOMAIN=my.local run_ep >/dev/null
 missing_rc=$?
-if [ $bad_rc -eq 0 ] && [ "$bad_ran" = yes ] && [ $missing_rc -eq 0 ] && [ -f "$TMPDIR/supervisord-ran" ] \
+if [ $bad_rc -eq 0 ] && [ "$bad_ran" = yes ] && [ $missing_rc -eq 0 ] && [ -f "$TMPDIR/s6-ran" ] \
     && echo "$out" | grep -q "WARNING: no default route: nothing gets out of this sandbox"; then
     pass "egress-route failure only warns; a missing script is skipped"
 else
     fail "egress-route hook (bad_rc=$bad_rc bad_ran=$bad_ran missing_rc=$missing_rc out=$out)"
+fi
+
+# Test: every start makes the folders of s6 anew, one for each program
+mkdir -p "$TMPDIR/run/services/old" "$TMPDIR/run/stopping"
+INSTANCE_NAME_FILE="$TMPDIR/name" FRP_TOKEN=secret BASE_DOMAIN=my.local run_ep >/dev/null
+got=$(ls "$TMPDIR/run/services" | tr '\n' ' ')
+if [ "$got" = "docker-gen dockerd frpc prune-on-stop sshd " ] && [ ! -e "$TMPDIR/run/stopping" ] \
+    && [ -f "$TMPDIR/run/services/dockerd/run" ] && [ "$(cat "$TMPDIR/run/services/dockerd/timeout-kill")" = 60000 ] \
+    && [ -s "$TMPDIR/run/pid" ]; then
+    pass "the folders of s6 are made anew at every start"
+else
+    fail "the folders of s6 (got: $got)"
 fi
 
 echo "Results: $PASS passed, $FAIL failed"

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Supervisord program that sleeps until it is stopped (SIGTERM), and then, while
-# the inner dockerd is still running (priority 11, dockerd is 10), removes the
+# Program under s6 that sleeps until it is stopped (SIGTERM), and then, while
+# the inner dockerd is still running (service-stop.sh stops dockerd last), removes the
 # inner Docker's dangling images and build cache so a sleeping sandbox keeps
 # less disk. Nothing else is removed. Any failure only logs; the stop goes on.
 #
@@ -14,8 +14,8 @@
 early=
 trap 'early=1' TERM INT
 
-# The whole TERM path (docker info, df, prune, df) must end before supervisord's
-# stopwaitsecs (100) would SIGKILL it. The prune gets what is left of this.
+# The whole TERM path (docker info, df, prune, df) must end before s6 would
+# SIGKILL it (services/prune-on-stop/timeout-kill, 100 s). The prune gets what is left of this.
 TOTAL_BUDGET=95
 PRUNE_TIMEOUT=${PRUNE_TIMEOUT:-90}
 DF_TIMEOUT=5

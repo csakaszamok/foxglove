@@ -153,7 +153,7 @@ fi
 
 # ---- 3. stopped before dockerd answers ----
 echo "==> stop right after start"
-# Stop as soon as supervisord has started prune-on-stop, before dockerd answers.
+# Stop as soon as s6 has started prune-on-stop, before dockerd answers.
 # On a fast host dockerd can win the race; then try again with a fresh sandbox.
 booted=
 for attempt in 1 2 3; do
