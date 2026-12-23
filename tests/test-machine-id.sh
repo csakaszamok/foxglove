@@ -17,7 +17,7 @@ run; rc=$?; new=$(id)
 [ "$(readlink "$T/var/lib/dbus/machine-id")" = /etc/machine-id ] && pass "D-Bus reads the same id" || fail "D-Bus's id"
 [ -f "$T/var/log/journal/$new/system.journal" ] && [ ! -e "$T/var/log/journal/$OLD" ] && pass "the log so far moves along" || fail "the journal's folder"
 run; [ "$(id)" = "$new" ] && pass "and it stays at the next start" || fail "replaced again"
-: > "$T/etc/machine-id"; run; rc=$?
+rm -f "$T/etc/machine-id"; : > "$T/etc/machine-id"; run; rc=$?
 [ "$rc" = 0 ] && [ ! -s "$T/etc/machine-id" ] && pass "an empty one is left to systemd" || fail "an empty one"
 rm -f "$T/etc/machine-id"; run; rc=$?
 [ "$rc" = 0 ] && [ ! -e "$T/etc/machine-id" ] && pass "a missing one is left to systemd" || fail "a missing one"
