@@ -44,7 +44,9 @@ done
 FRPC_READY_SECRET=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
 export FRPC_READY_SECRET
 
-# Generate initial frpc.toml so frpc can start before docker-gen produces its first run
+# The first frpc.toml: the sandbox's own SSH and Docker, so that frpc starts at once and SSH works while dockerd is
+# still coming up. The two proxies are the same as in frpc.tmpl, which docker-gen renders once Docker answers: frpc
+# keeps a proxy that did not change over that reload. The readiness marker is only in frpc.tmpl
 mkdir -p "$FRPC_CONFIG_DIR"
 cat > "$FRPC_CONFIG_DIR/frpc.toml" <<EOF
 serverAddr = "${FRP_SERVER_ADDR}"
@@ -55,6 +57,20 @@ auth.token = "${FRP_TOKEN}"
 
 webServer.addr = "127.0.0.1"
 webServer.port = 7400
+
+[[proxies]]
+name = "${INSTANCE_NAME}.ssh"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 22
+remotePort = 22
+
+[[proxies]]
+name = "${INSTANCE_NAME}.docker"
+type = "tcp"
+localIP = "127.0.0.1"
+localPort = 2376
+remotePort = 2376
 EOF
 
 # Prepare sshd host keys. Never fatal: the sandbox must come up regardless.

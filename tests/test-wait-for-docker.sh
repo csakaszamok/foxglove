@@ -26,12 +26,12 @@ else
 fi
 
 # Test: stale socket (daemon not answering) is not treated as ready
-cat > "$MOCK_DIR/docker" <<'EOF'
+cat > "$MOCK_DIR/curl" <<'EOF'
 #!/bin/sh
-echo "Cannot connect to the Docker daemon" >&2
-exit 1
+echo "curl: (7) Failed to connect" >&2
+exit 7
 EOF
-chmod +x "$MOCK_DIR/docker"
+chmod +x "$MOCK_DIR/curl"
 export PATH="$MOCK_DIR:$ORIG_PATH"
 
 if TIMEOUT=2 INTERVAL=1 sh wait-for-docker.sh >/dev/null 2>&1; then
@@ -44,7 +44,7 @@ fi
 COUNTER_FILE="$MOCK_DIR/count"
 ARGS_FILE="$MOCK_DIR/args"
 echo 0 > "$COUNTER_FILE"
-cat > "$MOCK_DIR/docker" <<EOF
+cat > "$MOCK_DIR/curl" <<EOF
 #!/bin/sh
 echo "\$@" > $ARGS_FILE
 n=\$(cat $COUNTER_FILE)
@@ -52,7 +52,7 @@ n=\$((n + 1))
 echo \$n > $COUNTER_FILE
 [ \$n -ge 3 ]
 EOF
-chmod +x "$MOCK_DIR/docker"
+chmod +x "$MOCK_DIR/curl"
 
 if DOCKER_SOCK=/tmp/test-docker.sock TIMEOUT=10 INTERVAL=0 sh wait-for-docker.sh >/dev/null 2>&1 \
     && [ "$(cat "$COUNTER_FILE")" -eq 3 ]; then
@@ -61,7 +61,7 @@ else
     fail "returns 0 once daemon answers (polls: $(cat "$COUNTER_FILE"))"
 fi
 
-if grep -q "unix:///tmp/test-docker.sock" "$ARGS_FILE"; then
+if grep -q -- "--unix-socket /tmp/test-docker.sock http://localhost/_ping" "$ARGS_FILE"; then
     pass "queries daemon on DOCKER_SOCK"
 else
     fail "queries daemon on DOCKER_SOCK (args: $(cat "$ARGS_FILE"))"

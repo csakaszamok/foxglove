@@ -25,6 +25,8 @@ jobs:
         run: |
           sh tests/test-kata-prepare.sh
           sh tests/test-validation.sh
+          sh tests/test-wait-for-docker.sh
+          sh tests/test-reload.sh
           sh tests/test-egress-route.sh
           sh tests/test-vm-entrypoint.sh
 

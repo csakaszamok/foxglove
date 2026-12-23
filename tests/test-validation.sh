@@ -62,6 +62,16 @@ else
     fail "writes frpc.toml when all config present (got: $result)"
 fi
 
+# Test: the first frpc.toml has the sandbox's SSH and Docker exactly as frpc.tmpl does (else docker-gen's reload would
+# close them for a moment), and not the readiness marker
+own() { awk -v RS= '/name = "[^"]*[.](ssh|docker)"/ && /^\[\[proxies\]\]/'; }
+from_tmpl=$(sed '/^#/d; s/{{ \$instanceName }}/worker01/' frpc.tmpl | own)
+if [ -n "$from_tmpl" ] && [ "$(own < "$TMPDIR/frpc/frpc.toml")" = "$from_tmpl" ] && ! grep -q '[.]ready"' "$TMPDIR/frpc/frpc.toml"; then
+    pass "the first frpc.toml has frpc.tmpl's SSH and Docker proxies, without the readiness marker"
+else
+    fail "the first frpc.toml: $(cat "$TMPDIR/frpc/frpc.toml") / frpc.tmpl: $from_tmpl"
+fi
+
 # Test: FRP_SERVER_ADDR/PORT defaults are exported (docker-gen renders frpc.tmpl from env)
 printf '#!/bin/sh\nenv > "%s"\n' "$TMPDIR/env" > "$TMPDIR/bin/supervisord"
 result=$(unset FRP_SERVER_ADDR FRP_SERVER_PORT; INSTANCE_NAME_FILE="$TMPDIR/name" \
