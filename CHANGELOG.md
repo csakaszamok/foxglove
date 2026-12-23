@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.16.0
+
+A sandbox starts faster: on `-sysbox`, SSH and Docker through frps come up about 3 s sooner.
+
+### Changed
+- `-dind`, `-sysbox`, `-kata`, `-qemu`: the programs run under s6, not supervisord, which took more than a second before it
+  started the first one. The order and the time limits at a stop are the same (dockerd 60 s, the prune 100 s, while
+  dockerd still runs), and so are the exit codes, and the programs' lines in `docker logs`. `supervisorctl` is gone: see
+  "Verify processes are running" in USAGE. `python3`, which came with supervisor, stays.
+- A program that keeps ending at once is tried again for as long as the sandbox runs, with a pause of up to 5 s.
+  supervisord gave up after a few tries.
+- frpc starts at once, with the sandbox's SSH and Docker: SSH through frps works while the inner Docker is still
+  starting. The inner Docker is asked every 0.1 s whether it is up, not every 2 s.
+- All variants: only an ed25519 host key is made. RSA and ECDSA keys already in `/etc/ssh/host-keys` are served as before.
+- `-sysbox-vm`: `systemd-logind` starts when a program asks for it, not at boot, and three `modprobe@` units that can load
+  nothing in a container are masked. Under load the machine is `running` in about half the time.
+
+### Fixed
+- All variants: after a few failed sign-ins sshd locked out the address they came from. Through frps everyone comes from
+  127.0.0.1, so a stranger's failures shut out the owner. 127.0.0.1 is now exempt (on `-qemu` also 10.0.2.2, where
+  `p9m-vm-exec` comes from).
+- `-sysbox-vm`: every machine had the image's machine-id. Each now gets its own at its first start, and a machine made
+  by an older image at its next one. Its log so far is kept.
+
+### Tests
+- `tests/test-services.sh` (each program killed, a stop during the start, dockerd held back, a start after `kill -9`),
+  `tests/test-sshd-prepare.sh`, `tests/test-machine-id.sh`. The workflows now also run the SSH, published ports and
+  recovery tests, on `-dind` and `-sysbox`, and put what failed in the run's annotations. `tests/test-prune-on-stop.sh`
+  passed without testing the prune where its base image was not on the host, as on the runners: it pulls it now.
+
 ## 0.15.1
 
 ### Fixed

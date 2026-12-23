@@ -53,6 +53,11 @@ new_fox() {
     echo fgprune > "$d/name"
     src=$d; command -v cygpath >/dev/null && src=$(cygpath -w "$d")
     docker cp "$src/." "$name:/etc/instance" >/dev/null
+    if [ -n "${HOLD:-}" ]; then
+        mkdir "$d/bin"
+        printf '#!/bin/sh\nsleep 20\n' > "$d/bin/cleanup-stale-docker.sh"; chmod 755 "$d/bin/cleanup-stale-docker.sh"
+        docker cp "$src/bin/." "$name:/usr/local/bin" >/dev/null
+    fi
     rm -rf "$d"
     docker start "$name" >/dev/null
 }
@@ -64,7 +69,8 @@ ready_fox() {
     if ! wait_for 90 inner_up "$1"; then
         fail "$1: inner dockerd did not come up"; return 1
     fi
-    docker save "$INNER_IMAGE" | docker exec -i "$1" docker load >/dev/null
+    docker save "$INNER_IMAGE" | docker exec -i "$1" docker load >/dev/null \
+        || { fail "$1: could not load $INNER_IMAGE into the inner Docker"; return 1; }
 }
 
 # build <fox> <marker> [docker build args...]: build a tiny image in the inner Docker from stdin
@@ -87,6 +93,7 @@ df_field() { docker exec "$1" docker system df --format "{{.Type}}|{{.$3}}" 2>/d
 prune_lines() { docker logs "$1" 2>&1 | grep -c '\[p9m-prune\]'; }
 
 echo "==> Image under test: $IMAGE ($RUN_OPTS)"
+docker image inspect "$INNER_IMAGE" >/dev/null 2>&1 || docker pull -q "$INNER_IMAGE" >/dev/null
 
 # ---- 1. default: prune on stop ----
 echo "==> stop with SLEEP_PRUNE unset"
@@ -153,28 +160,19 @@ fi
 
 # ---- 3. stopped before dockerd answers ----
 echo "==> stop right after start"
-# Stop as soon as s6 has started prune-on-stop, before dockerd answers.
-# On a fast host dockerd can win the race; then try again with a fresh sandbox.
-booted=
-for attempt in 1 2 3; do
-    FOX=$P-boot$attempt
-    new_fox boot$attempt
-    if ! wait_for 10 docker exec "$FOX" sh -c 'ps | grep -q "[p]rune-on-stop"'; then
-        fail "boot stop: the prune-on-stop process never appeared"
-        booted=failed
-        break
-    fi
+# dockerd is held back: the step before it takes 20 s
+FOX=$P-boot
+HOLD=1 new_fox boot
+if ! wait_for 10 docker exec "$FOX" sh -c 'ps | grep -q "[p]rune-on-stop"'; then
+    fail "boot stop: the prune-on-stop process never appeared"
+else
     t0=$(date +%s)
     docker stop -t 120 "$FOX" >/dev/null
     dt=$(( $(date +%s) - t0 ))
-    if docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] skipped: docker not running$'; then
-        pass "boot stop: log has skipped: docker not running"
-        [ "$dt" -lt 15 ] && pass "boot stop: stop took ${dt}s (< 15s)" || fail "boot stop: stop took ${dt}s (want < 15s)"
-        booted=yes
-        break
-    fi
-done
-[ -z "$booted" ] && fail "boot stop: dockerd answered before the stop in all attempts, test is inconclusive"
+    docker logs "$FOX" 2>&1 | grep -q '^\[p9m-prune\] skipped: docker not running$' \
+        && pass "boot stop: log has skipped: docker not running" || fail "boot stop: no skipped: docker not running line"
+    [ "$dt" -lt 15 ] && pass "boot stop: stop took ${dt}s (< 15s)" || fail "boot stop: stop took ${dt}s (want < 15s)"
+fi
 
 # ---- 4. stop during a running docker build ----
 echo "==> stop while a docker build runs"

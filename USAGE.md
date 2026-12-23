@@ -35,7 +35,7 @@ docker run -d --runtime=sysbox-runc \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.15.0-sysbox
+  ghcr.io/csakaszamok/foxglove:0.16.0-sysbox
 ```
 
 **DinD variant (development / Windows):**
@@ -48,7 +48,7 @@ docker run -d --privileged \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.13.2-dind
+  ghcr.io/csakaszamok/foxglove:0.16.0-dind
 ```
 
 **Kata variant (Kata Containers guest):**
@@ -67,7 +67,7 @@ docker run -d --runtime kata \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.15.0-kata
+  ghcr.io/csakaszamok/foxglove:0.16.0-kata
 ```
 
 `DNS_SERVER` is the IP of a DNS server the guest can reach (for example a CoreDNS container on the same network;
@@ -84,7 +84,7 @@ these a sandbox's root can plant device nodes and setuid-root files on host volu
 
 **QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
 ```sh
-docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.15.1-qemu
+docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.16.0-qemu
 ```
 
 The container runs QEMU and virtiofsd; the sandbox (dockerd, frpc, sshd) runs in the guest. Everything the other
@@ -108,7 +108,7 @@ software fallback. `--stop-timeout 240` gives the guest time to stop dockerd and
   docker exec -it foxglove p9m-vm-exec -t -i -w /srv -e TERM=xterm -- sh
   ```
   While the guest is starting or stopping it prints `container is not running` and exits 126.
-- **Logs:** `docker logs` shows the guest's console (kernel, init, supervisord).
+- **Logs:** `docker logs` shows the guest's console (kernel, init, the sandbox's programs).
 
 Or with Docker Compose — copy `docker-compose.example.yml` to `docker-compose.yml` and fill in the values.
 
@@ -189,6 +189,19 @@ Set `SLEEP_PRUNE=off` to skip the prune.
 
 ---
 
+## SSH
+
+sshd takes only the keys in `/etc/instance/authorized_keys`, for root. Its host key is in `/etc/ssh/host-keys` (mount a
+folder there to keep it across new containers): an ed25519 key is made if there is none, and every RSA or ECDSA key
+already there (images up to 0.15 made them) is served too.
+
+Whoever comes through frps comes from 127.0.0.1 as sshd sees it, so sshd's lockout of an address after failed sign-ins
+(`PerSourcePenalties`) skips 127.0.0.1: one stranger's failures would shut out the owner. A guesser is still slowed: no
+password is ever taken, a connection gets 6 tries (`MaxAuthTries`), and of the connections not signed in yet new ones
+are dropped at random from 10 and all from 100 (`MaxStartups`).
+
+---
+
 ## Instance Name File
 
 | Path inside container | `/etc/instance/name` |
@@ -223,11 +236,11 @@ worker01-myapp-web-port5000.example.com
 **Container starts but URL not accessible:**
 - Check frp server is running and reachable
 - Check `FRP_TOKEN` matches the server config
-- Inspect frpc logs: `docker exec foxglove supervisorctl tail frpc`
+- Read the log, frpc's lines are in it: `docker logs foxglove`
 
 **URL not generated after starting inner container:**
 - Verify the inner container was started with `-p` (published port, not just `EXPOSE`) on all interfaces — a port published on `127.0.0.1` gets no proxy
-- Check docker-gen logs: `docker exec foxglove supervisorctl tail docker-gen`
+- Read the log, docker-gen's lines are in it: `docker logs foxglove`
 - Check generated config: `docker exec foxglove cat /etc/frpc/frpc.toml`
 
 **Entrypoint fails on start:**
@@ -236,14 +249,19 @@ worker01-myapp-web-port5000.example.com
 
 **Verify processes are running:**
 ```sh
-docker exec foxglove supervisorctl status
+docker exec foxglove sh -c 'cd /run/foxglove/services && for s in *; do echo "$s: $(s6-svstat "$s")"; done'
 ```
 Expected output:
 ```
-docker-gen                       RUNNING   pid ...
-dockerd                          RUNNING   pid ...
-frpc                             RUNNING   pid ...
+docker-gen: up (pid ...) ... seconds
+dockerd: up (pid ...) ... seconds
+frpc: up (pid ...) ... seconds
+prune-on-stop: up (pid ...) ... seconds
+sshd: up (pid ...) ... seconds
 ```
+A program that ends is started again; the log has a `foxglove: <name> ended (...), starting it again` line. One that
+ends at once each time waits longer before each new try, up to 5 s. To restart one yourself:
+`docker exec foxglove s6-svc -r /run/foxglove/services/frpc`.
 
 ---
 
@@ -263,7 +281,7 @@ docker run -d --runtime=sysbox-runc \
   -v ./host-keys:/etc/ssh/host-keys \
   -v ./ports:/etc/p9m/ports:ro \
   -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var -v vm_opt:/opt -v vm_root:/root -v vm_home:/home -v vm_srv:/srv \
-  ghcr.io/csakaszamok/foxglove:0.15.0-sysbox-vm
+  ghcr.io/csakaszamok/foxglove:0.16.0-sysbox-vm
 ```
 
 - frpc publishes the readiness marker and the machine's SSH (`<name>.ssh`, port 22), and every frpc proxy file in
@@ -273,3 +291,8 @@ docker run -d --runtime=sysbox-runc \
   `/etc/ssh/sshd_config.d/00-p9m.conf`, written again on every start: put your own in another file there.
 - Volumes on `/etc`, `/usr` and `/var` keep what is installed across new containers. The machine's own updates
   (`apt upgrade`) are then the user's job, as on any VM; an image upgrade updates only p9m's parts under `/p9m`.
+- Each machine gets a machine-id of its own at its first start and keeps it (`/etc/machine-id`). A machine made from
+  0.14.0 to 0.15.1 still has its image's, the same in all of them: it gets its own at its next start.
+- `systemd-logind` is not started at boot; D-Bus starts it when a program asks for it. To have it from the boot on:
+  `mkdir -p /etc/systemd/system/multi-user.target.wants && ln -s /usr/lib/systemd/system/systemd-logind.service
+  /etc/systemd/system/multi-user.target.wants/`.

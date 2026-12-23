@@ -6,11 +6,11 @@ Docker image that automatically exposes every inner container's published ports 
 
 | Tag | Base | Isolation | Requirement | Use case |
 |-----|------|-----------|-------------|----------|
-| `0.15.0-sysbox` | `alpine:3.22` | [Sysbox runtime](https://github.com/nestybox/sysbox) | Sysbox installed on host | **Recommended for production** |
-| `0.13.2-dind` | `docker:dind` | Docker-in-Docker | `--privileged` | Development, Windows, or hosts without Sysbox |
-| `0.15.0-kata` | `docker:dind` | [Kata Containers](https://katacontainers.io/) guest (own kernel) | KVM and a `kata` runtime in Docker; see USAGE | Hosts that run Kata instead of Sysbox |
-| `0.15.0-sysbox-vm` | `debian:trixie-slim` | [Sysbox runtime](https://github.com/nestybox/sysbox), systemd, **no Docker** | Sysbox installed on host | p9m's VM sandboxes (`sysbox-vm` runtime); see USAGE |
-| `0.15.1-qemu` | `alpine:3.22` (the `-kata` image as its guest) | QEMU/KVM guest in an unprivileged container | `--device /dev/kvm` only; see USAGE | Hosts with KVM but no Sysbox or Kata, including Docker Desktop on Windows |
+| `0.16.0-sysbox` | `alpine:3.22` | [Sysbox runtime](https://github.com/nestybox/sysbox) | Sysbox installed on host | **Recommended for production** |
+| `0.16.0-dind` | `docker:dind` | Docker-in-Docker | `--privileged` | Development, Windows, or hosts without Sysbox |
+| `0.16.0-kata` | `docker:dind` | [Kata Containers](https://katacontainers.io/) guest (own kernel) | KVM and a `kata` runtime in Docker; see USAGE | Hosts that run Kata instead of Sysbox |
+| `0.16.0-sysbox-vm` | `debian:trixie-slim` | [Sysbox runtime](https://github.com/nestybox/sysbox), systemd, **no Docker** | Sysbox installed on host | p9m's VM sandboxes (`sysbox-vm` runtime); see USAGE |
+| `0.16.0-qemu` | `alpine:3.22` (the `-kata` image as its guest) | QEMU/KVM guest in an unprivileged container | `--device /dev/kvm` only; see USAGE | Hosts with KVM but no Sysbox or Kata, including Docker Desktop on Windows |
 
 **Sysbox is the recommended variant** — it runs without `--privileged`, which is safer for production environments. The `-kata` variant also runs without `--privileged` (in its own VM; needs KVM and Kata). Use the `dind` variant on Windows or on Linux hosts where installing Sysbox is not an option.
 
@@ -31,7 +31,7 @@ Docker image that automatically exposes every inner container's published ports 
      -e FRP_TOKEN=your-secret-token \
      -e BASE_DOMAIN=example.com \
      -v $(pwd)/instance-name:/etc/instance/name:ro \
-     ghcr.io/csakaszamok/foxglove:0.15.0-sysbox
+     ghcr.io/csakaszamok/foxglove:0.16.0-sysbox
    ```
 
    **DinD (development / Windows):**
@@ -42,7 +42,7 @@ Docker image that automatically exposes every inner container's published ports 
      -e FRP_TOKEN=your-secret-token \
      -e BASE_DOMAIN=example.com \
      -v $(pwd)/instance-name:/etc/instance/name:ro \
-     ghcr.io/csakaszamok/foxglove:0.13.2-dind
+     ghcr.io/csakaszamok/foxglove:0.16.0-dind
    ```
 
 3. Start any container inside with a published port:
@@ -89,11 +89,14 @@ The file should contain a single word, e.g. `worker01`. Read-only prevents the c
 
 ## How It Works
 
-Three processes run under supervisord:
+These programs run under [s6](https://skarnet.org/software/s6/), which starts one again when it ends (all variants but `-sysbox-vm`, where systemd does):
 
 1. **dockerd** — the inner Docker daemon
 2. **frpc** — frp client, connected to your frp server
 3. **docker-gen** — watches the Docker socket; whenever a container with published ports starts or stops, regenerates `/etc/frpc/frpc.toml` and hot-reloads frpc via its admin API
+4. **sshd** — SSH into the environment, with the keys in `/etc/instance/authorized_keys` only
+
+frpc starts at once with the environment's own SSH and Docker, so SSH through frps works before the inner Docker is up.
 
 Only ports published with `-p` on all interfaces (`-p 8080:80`, `-p 0.0.0.0:8080:80`) are exposed. Ports published on a loopback address (`-p 127.0.0.1:8080:80`, `-p [::1]:8080:80`) stay private to the environment and get no proxy. `EXPOSE`-only ports are ignored.
 
