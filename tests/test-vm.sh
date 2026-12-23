@@ -191,13 +191,14 @@ out=$(client "ssh $SSH_OPTS -o PubkeyAuthentication=no -o PreferredAuthenticatio
 echo "$out" | grep -q 'Permission denied (publickey)' && pass "password login not offered" || fail "password login (got: $out)"
 
 # --- failed sign-ins through the tunnel come from 127.0.0.1: they lock nobody out
-docker cp "$WORK/keys/." "$VM:/root/k" >/dev/null
+# tar, not docker cp: that fails in a running sandbox with mounts
+tar -C "$WORK/keys" -c . | docker exec -i "$VM" sh -c 'mkdir -p /root/k && tar -x -C /root/k'
 out=$(docker exec "$VM" sh -c 'chown -R root /root/k; chmod 700 /root/k; chmod 600 /root/k/*; O="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR -o IdentitiesOnly=yes"
     for i in 1 2 3 4 5 6 7 8 9 10 11 12; do ssh $O -i /root/k/wrong root@127.0.0.1 true >/dev/null 2>&1; done; ssh $O -i /root/k/good root@127.0.0.1 echo ok; rm -r /root/k' 2>&1)
 [ "$out" = ok ] && pass "12 failed sign-ins from 127.0.0.1 do not lock it out" || fail "after failed sign-ins from 127.0.0.1 (got: $out)"
 
 # --- the host keys: ed25519 only when new; those of an older image are served from the next start on
-keys_served() { client "ssh-keyscan $VM 2>/dev/null" | awk '{print $2}' | sort | tr '\n' ' '; }
+keys_served() { client "ssh-keyscan $VM 2>/dev/null" | awk '!/^#/ {print $2}' | sort | tr '\n' ' '; }
 out=$(keys_served)
 [ "$out" = "ssh-ed25519 " ] && pass "only an ed25519 host key is made" || fail "host keys of a new machine: $out"
 docker exec "$VM" sh -c 'cd /etc/ssh/host-keys && ssh-keygen -q -t rsa -N "" -f ssh_host_rsa_key && ssh-keygen -q -t ecdsa -N "" -f ssh_host_ecdsa_key'

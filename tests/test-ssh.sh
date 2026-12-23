@@ -168,7 +168,7 @@ docker exec "$FOX" sh -c 'cd /etc/ssh/host-keys && ssh-keygen -q -t rsa -N "" -f
 docker restart -t 60 "$FOX" >/dev/null
 wait_for 60 sshd_up "$FOX"
 out=$(client "echo \"$FOX \$(cut -d' ' -f1,2 /tmp/k/known-rsa.pub)\" > /tmp/kh; ssh -o UserKnownHostsFile=/tmp/kh -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=rsa-sha2-512 -o BatchMode=yes -o LogLevel=ERROR -i /tmp/k/rotated root@$FOX echo ok" 2>&1)
-got=$(client "ssh-keyscan $FOX 2>/dev/null" | awk '{print $2}' | sort | tr '\n' ' ')
+got=$(client "ssh-keyscan $FOX 2>/dev/null" | awk '!/^#/ {print $2}' | sort | tr '\n' ' ')
 if [ "$out" = ok ] && [ "$got" = "ecdsa-sha2-nistp256 ssh-ed25519 ssh-rsa " ] && [ "$(host_fp "$FOX")" = "$fp1" ]; then
     pass "host keys of an older image are all served"
 else
@@ -181,9 +181,8 @@ O="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes 
 i=0; while [ $i -lt 12 ]; do ssh $O -i "$1/wrong" root@"$2" true >/dev/null 2>&1; i=$((i + 1)); done
 ssh $O -i "$1/rotated" root@"$2" echo ok 2>&1
 EOS
-docker exec "$FOX" mkdir -p /tmp/k
-docker cp "$(winpath "$WORK/keys")/." "$FOX:/tmp/k" >/dev/null
-docker exec "$FOX" sh -c 'chown -R root /tmp/k && chmod 600 /tmp/k/*'
+# tar, not docker cp: that fails in a running sandbox with mounts
+tar -C "$WORK/keys" -c . | docker exec -i "$FOX" sh -c 'mkdir -p /tmp/k && tar -x -C /tmp/k && chown -R root /tmp/k && chmod 600 /tmp/k/*'
 out=$(docker exec "$FOX" sh /tmp/k/penalty.sh /tmp/k 127.0.0.1)
 [ "$out" = ok ] && pass "12 failed sign-ins from 127.0.0.1 do not lock it out" || fail "after failed sign-ins from 127.0.0.1 (got: $out)"
 out=$(client "sh /tmp/k/penalty.sh /tmp/k $FOX")
