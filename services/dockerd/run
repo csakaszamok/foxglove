@@ -26,6 +26,11 @@ if [ -n "$pids" ]; then
     [ -z "$stop" ] || exit 0
 fi
 /usr/local/bin/cleanup-stale-docker.sh
-# docker:dind's own start where the image has it (-dind, -kata); -sysbox runs plain dockerd
-[ -x /usr/local/bin/dockerd-entrypoint.sh ] && exec /usr/local/bin/dockerd-entrypoint.sh
-exec dockerd
+# Extra arguments for dockerd, one line, where the image has them (-gvisor: its default runtime). Words, not quoted
+args=$(cat /etc/foxglove/dockerd-args 2>/dev/null)
+# docker:dind's own start where the image has it (-dind, -kata, -gvisor), which adds dockerd and its own arguments before
+# options; -sysbox runs plain dockerd
+# shellcheck disable=SC2086
+[ -x /usr/local/bin/dockerd-entrypoint.sh ] && exec /usr/local/bin/dockerd-entrypoint.sh $args
+# shellcheck disable=SC2086
+exec dockerd $args

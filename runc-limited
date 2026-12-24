@@ -1,0 +1,34 @@
+#!/bin/sh
+# runc, with a process limit for a container that has none: the default runtime of the inner Docker in -gvisor.
+# gVisor's own kernel dies, and the whole sandbox with it, when a runaway container (a fork bomb) takes all the host
+# tasks the sandbox may have, and it counts each cgroup by itself: one limit for all of them is not possible. So at
+# "create" a container gets 3000 processes and threads in its config.json, unless its owner gave it a limit (none, or
+# --pids-limit -1, becomes 3000). Everything else goes to runc as it is. A safety net, not a security boundary.
+#
+# Environment: RUNC (the runc to run, default: the one on PATH; tests override it). Needs jq.
+create=
+bundle=.
+prev=
+for arg in "$@"; do
+    case "$prev" in --bundle|-b) bundle=$arg ;; esac
+    case "$arg" in
+        --bundle=*|-b=*) bundle=${arg#*=} ;;
+        create) create=1 ;;
+    esac
+    prev=$arg
+done
+
+# A config.json that cannot be changed fails the create: a container never starts without its limit
+if [ -n "$create" ]; then
+    config=$bundle/config.json
+    if jq -e 'if (.linux.resources.pids.limit // 0) <= 0 then .linux.resources.pids = {limit: 3000} else . end' \
+            "$config" > "$config.limited" && cat "$config.limited" > "$config"; then
+        rm -f "$config.limited"
+    else
+        rm -f "$config.limited"
+        echo "runc-limited: could not set the process limit in $config" >&2
+        exit 1
+    fi
+fi
+
+exec "${RUNC:-runc}" "$@"

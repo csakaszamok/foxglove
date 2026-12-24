@@ -1,7 +1,8 @@
 name: release
 
 # Builds and pushes ghcr.io/csakaszamok/foxglove:<version>-dind, :<version>-sysbox, :<version>-kata and
-# :<version>-qemu (built from the -kata image just pushed) and :<version>-sysbox-vm.
+# :<version>-qemu (built from the -kata image just pushed), :<version>-sysbox-vm and :<version>-gvisor (amd64 and
+# arm64; the others are amd64).
 # Runs on a v* tag push. Can also be started by hand for an existing tag
 # (e.g. one created before this workflow existed): the workflow definition
 # comes from the branch it is started on, the image is built from the tag.
@@ -46,6 +47,11 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      # for the arm64 half of -gvisor
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
 
       - uses: docker/setup-buildx-action@v3
 
@@ -98,6 +104,19 @@ jobs:
           file: Dockerfile.kata
           push: true
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-kata
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
+
+      - name: Build and push gvisor
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.gvisor
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-gvisor
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}

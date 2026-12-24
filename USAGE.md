@@ -5,6 +5,7 @@
 - A running **frp server** (`frps`) accessible from the host
 - **Sysbox variant (recommended):** [Sysbox runtime](https://github.com/nestybox/sysbox) installed on the host — no `--privileged` needed, safer for production
 - **Kata variant:** a host with KVM and [Kata Containers](https://katacontainers.io/) registered in Docker as the `kata` runtime; no `--privileged`
+- **gVisor variant (`-gvisor`):** [gVisor](https://gvisor.dev/) registered in Docker as the `gvisor` runtime; no KVM, no `--privileged`; amd64 and arm64
 - **QEMU variant:** only `/dev/kvm` reachable by containers (Linux with KVM, or Docker Desktop on Windows with WSL 2); nothing to install, no `--privileged`, no added capability
 - **Sysbox VM variant (`-sysbox-vm`):** Sysbox on the host; a Debian machine with systemd and no Docker, for p9m's `sysbox-vm` runtime (see "Sysbox VM variant" below)
 - **DinD variant:** Docker with `--privileged` support — use this on Windows or on hosts where Sysbox is not available; intended for development
@@ -35,7 +36,7 @@ docker run -d --runtime=sysbox-runc \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.16.0-sysbox
+  ghcr.io/csakaszamok/foxglove:0.17.0-sysbox
 ```
 
 **DinD variant (development / Windows):**
@@ -48,7 +49,7 @@ docker run -d --privileged \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.16.0-dind
+  ghcr.io/csakaszamok/foxglove:0.17.0-dind
 ```
 
 **Kata variant (Kata Containers guest):**
@@ -67,7 +68,7 @@ docker run -d --runtime kata \
   -e BASE_DOMAIN=example.com \
   -v $(pwd)/instance-name:/etc/instance/name:ro \
   -v foxglove-data:/var/lib/docker \
-  ghcr.io/csakaszamok/foxglove:0.16.0-kata
+  ghcr.io/csakaszamok/foxglove:0.17.0-kata
 ```
 
 `DNS_SERVER` is the IP of a DNS server the guest can reach (for example a CoreDNS container on the same network;
@@ -82,9 +83,55 @@ a user-defined network; the compose project in `tests/test-kata.sh` is a worked 
 `/var/lib/docker` and `/var/lib/containerd`, not `noexec`). Why: virtiofsd maps guest root to host root, so without
 these a sandbox's root can plant device nodes and setuid-root files on host volumes. p9m's install script sets this up.
 
+**gVisor variant (a sandbox in gVisor):**
+```sh
+docker run -d --runtime gvisor \
+  --cap-add ALL \
+  --security-opt seccomp=unconfined \
+  --security-opt apparmor=unconfined \
+  --security-opt systempaths=unconfined \
+  --pids-limit 16384 \
+  --name foxglove \
+  -e DNS_SERVER=10.0.0.2 \
+  -e DOCKER_IPTABLES_LEGACY=1 \
+  -e FRP_SERVER_ADDR=frp.example.com \
+  -e FRP_SERVER_PORT=7000 \
+  -e FRP_TOKEN=your-secret-token \
+  -e BASE_DOMAIN=example.com \
+  -v $(pwd)/instance-name:/etc/instance/name:ro \
+  -v $(pwd)/daemon.json:/etc/docker/daemon.json:ro \
+  -v foxglove-data:/var/lib/docker \
+  ghcr.io/csakaszamok/foxglove:0.17.0-gvisor
+```
+
+The inner Docker needs `DOCKER_IPTABLES_LEGACY=1` and this `daemon.json`:
+
+```json
+{"features": {"containerd-snapshotter": false}, "ip6tables": false}
+```
+
+`DNS_SERVER` is as for the Kata variant: Docker's embedded DNS is not reachable from gVisor either, and
+`gvisor-prepare.sh` writes the address to `/etc/resolv.conf`. The compose project in `tests/test-gvisor.sh` is a worked
+example.
+
+**Host requirements (gVisor variant):** gVisor `release-20261224.0` (the one tested), registered in Docker's
+`daemon.json` as `"gvisor": {"path": "<folder>/runsc", "runtimeArgs": ["--net-raw", "--allow-packet-socket-write",
+"--overlay2=none"]}` under `runtimes`. Without `--overlay2=none` what is installed in the sandbox outside its volumes is
+lost at a stop.
+
+**Process limits (gVisor variant):** gVisor's kernel, and the whole sandbox with it, dies when the container reaches its
+`--pids-limit`, and it counts each cgroup by itself. So inside, each inner container gets a limit of 3000 processes and
+threads unless it is given one of its own (`runc-limited`, the inner Docker's default runtime, `limited`), and so do the
+sandbox's own processes (SSH, `docker exec`, dockerd). `--pids-limit 16384` outside protects the host. This is a safety
+net, not a security boundary: three runaway containers at once, or root in the sandbox lifting the limits, can still take
+the sandbox down. The build steps of `docker build` get no limit.
+
+The inner Docker is started with `--add-runtime` and `--default-runtime`, so a `daemon.json` of your own for this
+variant must not set `runtimes` or `default-runtime`: dockerd would not start.
+
 **QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
 ```sh
-docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.16.0-qemu
+docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.17.0-qemu
 ```
 
 The container runs QEMU and virtiofsd; the sandbox (dockerd, frpc, sshd) runs in the guest. Everything the other
@@ -175,7 +222,7 @@ dashboard) away from the ports the apps publish.
 | `VM_DOCKER_DISK_MB` | no (QEMU) | `20480` | size of the inner Docker's disk in MiB; grown on a start where larger, never shrunk |
 | `SLEEP_PRUNE` | no | `off` | `off` skips the prune on stop; unset or anything else removes the inner Docker's dangling images and build cache when the sandbox stops (a `[p9m-prune]` line in the container log) |
 | `PRUNE_TIMEOUT` | no | `90` | most seconds the prune may take (the whole stop path has a 95 s deadline) |
-| `EGRESS_GATEWAY` | no (`-sysbox`, `-kata`, `-sysbox-vm`) | `10.213.0.1` | IPv4 address of the egress gateway: the entrypoint sets the default route `via` it, before anything else uses the network (p9m puts a sandbox on a network that has none). Unset or empty: nothing is done. Not an IPv4 address, or the route cannot be set: a `WARNING: no default route` line and the start goes on, with nothing getting out |
+| `EGRESS_GATEWAY` | no (`-sysbox`, `-kata`, `-gvisor`, `-sysbox-vm`) | `10.213.0.1` | IPv4 address of the egress gateway: the entrypoint sets the default route `via` it, before anything else uses the network (p9m puts a sandbox on a network that has none). Unset or empty: nothing is done. Not an IPv4 address, or the route cannot be set: a `WARNING: no default route` line and the start goes on, with nothing getting out |
 
 ---
 
@@ -282,7 +329,7 @@ docker run -d --runtime=sysbox-runc \
   -v ./host-keys:/etc/ssh/host-keys \
   -v ./ports:/etc/p9m/ports:ro \
   -v vm_etc:/etc -v vm_usr:/usr -v vm_var:/var -v vm_opt:/opt -v vm_root:/root -v vm_home:/home -v vm_srv:/srv \
-  ghcr.io/csakaszamok/foxglove:0.16.0-sysbox-vm
+  ghcr.io/csakaszamok/foxglove:0.17.0-sysbox-vm
 ```
 
 - frpc publishes the readiness marker and the machine's SSH (`<name>.ssh`, port 22), and every frpc proxy file in
