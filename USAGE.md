@@ -121,13 +121,11 @@ lost at a stop.
 
 **Process limits (gVisor variant):** gVisor's kernel, and the whole sandbox with it, dies when the container reaches its
 `--pids-limit`, and it counts each cgroup by itself. So inside, each inner container gets a limit of 3000 processes and
-threads unless it is given one of its own (`runc-limited`, the inner Docker's default runtime, `limited`), and so do the
-sandbox's own processes (SSH, `docker exec`, dockerd). `--pids-limit 16384` outside protects the host. This is a safety
+threads unless it is given one of its own, and so do the steps of `docker build` (in this image `runc` is a small wrapper,
+`runc-limited` in the sources, before the real one on the PATH), and so do the sandbox's own processes (SSH,
+`docker exec`, dockerd). `--pids-limit 16384` outside protects the host. This is a safety
 net, not a security boundary: three runaway containers at once, or root in the sandbox lifting the limits, can still take
-the sandbox down. The build steps of `docker build` get no limit.
-
-The inner Docker is started with `--add-runtime` and `--default-runtime`, so a `daemon.json` of your own for this
-variant must not set `runtimes` or `default-runtime`: dockerd would not start.
+the sandbox down.
 
 **QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
 ```sh

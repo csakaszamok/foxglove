@@ -1,5 +1,5 @@
 #!/bin/sh
-# Unit tests for runc-limited. Run from the repo root (needs jq). runc is mocked on PATH: it prints its arguments.
+# Unit tests for runc-limited. Run from the repo root (needs jq). The real runc is mocked (RUNC): it prints its arguments.
 PASS=0
 FAIL=0
 
@@ -8,7 +8,6 @@ fail() { echo "FAIL: $1"; FAIL=$((FAIL+1)); }
 
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
-unset RUNC
 
 mkdir -p "$TMPDIR/bin" "$TMPDIR/a bundle"
 cat > "$TMPDIR/bin/runc" <<'M'
@@ -18,7 +17,7 @@ echo
 exit "${RUNC_RC:-0}"
 M
 chmod +x "$TMPDIR/bin/runc"
-PATH="$TMPDIR/bin:$PATH"
+export RUNC="$TMPDIR/bin/runc"
 script=$PWD/runc-limited
 b=$TMPDIR/bundle
 mkdir -p "$b"
@@ -32,7 +31,23 @@ check '{"pids":{"limit":-1}}' create '{"limit":3000}' "--pids-limit -1: 3000"
 check '{"pids":{"limit":0}}' create '{"limit":3000}' "a limit of 0: 3000"
 check '{"pids":{"limit":100}}' create '{"limit":100}' "its owner's limit stays"
 check '{"pids":{"limit":9000}}' create '{"limit":9000}' "a higher one of its owner's too"
-check '{}' start null "only at create"
+check '{}' run '{"limit":3000}' "run (BuildKit's steps) too"
+check '{"pids":{"limit":100}}' run '{"limit":100}' "run: its owner's limit stays"
+check '{}' start null "not at start"
+
+# the subcommand is the first word that is no global option and no global option's value
+# args <what is in pids after> <name> <arguments...>, run in the bundle's folder
+args() {
+    want=$1; name=$2; shift 2
+    config '{}'; (cd "$b" && sh "$script" "$@" >/dev/null); is "$want" "$name"
+}
+args '{"limit":3000}' "after all global options" --debug --log /l --log-format json --root /r --criu /c --rootless auto --systemd-cgroup create id
+args '{"limit":3000}' "after a global option with =" --root=/r --log=/l run id
+args null "a container with the id create" start create
+args null "a container with the id run" --root /r delete run
+args null "a root folder named create" --root create state id
+args null "a log file named run" --log run kill id
+args null "a command named run in exec" exec id run create
 
 # the rest of config.json is kept
 printf '{"process":{"args":["a b"]},"linux":{"resources":{"memory":{"limit":5}}}}' > "$b/config.json"
@@ -59,6 +74,16 @@ want="[--root][/r r][--log-format][json][create][--bundle][$b][--pid-file][/p *]
 [ "$got" = "$want" ] && pass "arguments unchanged" || fail "arguments unchanged: $got"
 rc=0; RUNC_RC=7 sh "$script" --root /r state id >/dev/null || rc=$?
 [ "$rc" = 7 ] && pass "runc's exit code comes back" || fail "runc's exit code comes back: $rc"
+
+# it is installed as "runc", first on the PATH: it must run the real one, never itself
+mkdir -p "$TMPDIR/sbin"; cp "$script" "$TMPDIR/sbin/runc"; chmod +x "$TMPDIR/sbin/runc"
+got=$(PATH="$TMPDIR/sbin:$TMPDIR/bin:$PATH" timeout 5 runc state id)
+[ "$got" = "[state][id]" ] && pass "as runc on the PATH: the real one, once" || fail "as runc on the PATH: the real one, once: $got"
+got=$(unset RUNC; PATH="$TMPDIR/bin:$PATH" timeout 5 sh "$script" --version 2>/dev/null)
+[ "$got" != "[--version]" ] && pass "without RUNC the real one is not looked up on the PATH" || fail "without RUNC the real one is not looked up on the PATH"
+rc=0; got=$(PATH="$TMPDIR/sbin:$PATH" RUNC="$TMPDIR/sbin/runc" timeout 5 runc state id 2>&1) || rc=$?
+[ "$rc" = 1 ] && [ "$got" = "runc-limited: $TMPDIR/sbin/runc is this wrapper itself" ] \
+    && pass "told to run itself: refuses" || fail "told to run itself: refuses (rc=$rc: $got)"
 
 # a config.json that cannot be read: create fails, runc is not asked
 failed() {

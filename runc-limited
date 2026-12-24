@@ -1,34 +1,56 @@
 #!/bin/sh
-# runc, with a process limit for a container that has none: the default runtime of the inner Docker in -gvisor.
+# runc, with a process limit for a container that has none. -gvisor installs it as /usr/local/sbin/runc, before the real
+# one on dockerd's PATH, so docker run, --runtime runc and the steps of docker build all go through it.
 # gVisor's own kernel dies, and the whole sandbox with it, when a runaway container (a fork bomb) takes all the host
 # tasks the sandbox may have, and it counts each cgroup by itself: one limit for all of them is not possible. So at
-# "create" a container gets 3000 processes and threads in its config.json, unless its owner gave it a limit (none, or
-# --pids-limit -1, becomes 3000). Everything else goes to runc as it is. A safety net, not a security boundary.
+# "create" (dockerd's containers) and "run" (BuildKit's steps) a container gets 3000 processes and threads in its
+# config.json, unless its owner gave it a limit (none, or --pids-limit -1, becomes 3000). Everything else goes to the
+# real runc as it is. A safety net, not a security boundary.
 #
-# Environment: RUNC (the runc to run, default: the one on PATH; tests override it). Needs jq.
-create=
+# Environment: RUNC (the real runc, default /usr/local/bin/runc, where docker:dind has it; tests override it). Needs jq.
+runc=${RUNC:-/usr/local/bin/runc}
+if [ "$runc" -ef "$0" ]; then
+    echo "runc-limited: $runc is this wrapper itself" >&2
+    exit 1
+fi
+
+# The subcommand is the first word that is no global option and no global option's value: an id or a value that reads
+# "create" does not count. The bundle is named after it
+command=
+value=
 bundle=.
 prev=
 for arg in "$@"; do
+    if [ -z "$command" ]; then
+        if [ -n "$value" ]; then
+            value=
+        else
+            case "$arg" in
+                --log|--log-format|--root|--criu|--rootless) value=1 ;;
+                -*) ;;
+                *) command=$arg ;;
+            esac
+        fi
+        continue
+    fi
     case "$prev" in --bundle|-b) bundle=$arg ;; esac
-    case "$arg" in
-        --bundle=*|-b=*) bundle=${arg#*=} ;;
-        create) create=1 ;;
-    esac
+    case "$arg" in --bundle=*|-b=*) bundle=${arg#*=} ;; esac
     prev=$arg
 done
 
-# A config.json that cannot be changed fails the create: a container never starts without its limit
-if [ -n "$create" ]; then
-    config=$bundle/config.json
-    if jq -e 'if (.linux.resources.pids.limit // 0) <= 0 then .linux.resources.pids = {limit: 3000} else . end' \
-            "$config" > "$config.limited" && cat "$config.limited" > "$config"; then
-        rm -f "$config.limited"
-    else
-        rm -f "$config.limited"
-        echo "runc-limited: could not set the process limit in $config" >&2
-        exit 1
-    fi
-fi
+# A config.json that cannot be changed fails the command: a container never starts without its limit
+case "$command" in
+    create|run)
+        config=$bundle/config.json
+        if jq -e 'if (.linux.resources.pids.limit // 0) <= 0 then .linux.resources.pids = {limit: 3000} else . end' \
+                "$config" > "$config.limited" && cat "$config.limited" > "$config"; then
+            rm -f "$config.limited"
+        else
+            rm -f "$config.limited"
+            echo "runc-limited: could not set the process limit in $config" >&2
+            exit 1
+        fi
+        ;;
+esac
 
-exec "${RUNC:-runc}" "$@"
+exec "$runc" "$@"

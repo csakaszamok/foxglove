@@ -2,13 +2,13 @@
 # Integration test: the -gvisor image under gVisor (needs a "gvisor" Docker runtime: runsc with --net-raw
 # --allow-packet-socket-write --overlay2=none; see USAGE.md). A compose project with a CoreDNS sidecar at a fixed address
 # (Docker's embedded DNS is unreachable from gVisor), frps, and the sandbox, with the settings p9m gives it. Checks that
-# the inner dockerd comes up with runc-limited as its default runtime, a build and a compose project work, inner
-# containers resolve names, what was installed in the sandbox survives docker stop/start, and runaway containers (fork
-# bombs) leave the sandbox running.
+# the inner dockerd comes up, inner containers and the steps of a build have a process limit, a build and a compose
+# project work, inner containers resolve names, what was installed in the sandbox survives docker stop/start, and runaway
+# containers and a runaway build step (fork bombs) leave the sandbox running.
 #
 # Usage:
 #   IMAGE=foxglove:gvisor-ci bash tests/test-gvisor.sh
-#   QUICK=1 ...   only the start of the inner Docker, the build, the compose project and the names (arm64 in CI)
+#   QUICK=1 ...   only the start of the inner Docker, the limits, the build, the compose project and the names (arm64 in CI)
 set -u
 export MSYS_NO_PATHCONV=1
 
@@ -106,9 +106,22 @@ if wait_for 120 inner_up; then pass "inner dockerd answers docker info"; else
     echo "$PASS passed, $FAIL failed"; exit 1
 fi
 
-# 2. its default runtime
-rt=$(docker exec "$SB" docker info -f '{{.DefaultRuntime}}' 2>&1)
-if [ "$rt" = limited ]; then pass "Default Runtime: limited"; else fail "default runtime: '$rt'"; fi
+# 2. process limits, as a container and a build step see their own cgroup. The one with a limit of its own shows that
+# what is read is the container's group, not the sandbox's, which has 3000 too
+LIMIT=/sys/fs/cgroup/pids/pids.max
+got=$(docker exec "$SB" docker run --rm alpine:3.22 cat "$LIMIT" 2>&1 | tail -1)
+if [ "$got" = 3000 ]; then pass "a container's process limit is 3000"; else fail "a container's limit: '$got'"; fi
+got=$(docker exec "$SB" docker run --rm --pids-limit 100 alpine:3.22 cat "$LIMIT" 2>&1 | tail -1)
+if [ "$got" = 100 ]; then pass "a container keeps a limit of its own"; else fail "a container with --pids-limit 100: '$got'"; fi
+# build <name> <Dockerfile line...>: docker build in the sandbox, from a folder of its own with these lines
+build() {
+    local name=$1; shift
+    printf '%s\n' 'FROM alpine:3.22' "$@" | docker exec -i "$SB" sh -c "mkdir -p /srv/$name && cat > /srv/$name/Dockerfile" || return 1
+    timeout 600 docker exec "$SB" docker build --no-cache --progress=plain "/srv/$name" 2>&1
+}
+if out=$(build limit "RUN cat $LIMIT && [ \"\$(cat $LIMIT)\" = 3000 ]"); then pass "a RUN step's process limit is 3000"; else
+    fail "a RUN step's limit: $(echo "$out" | tail -8)"
+fi
 
 # 3. a build, and a compose project with a published port
 # through exec, not docker cp: gVisor need not see what is written into its root file system from outside
@@ -161,7 +174,9 @@ fi
 
 # 6. fork bombs. 6 shells ask for 1000 processes each; where the limit is hit, the shell that asks for one more ends with
 # "can't fork", and the processes it has stay until their sleep ends
-BOMB='n=0; while [ $n -lt 6 ]; do sh -c "i=0; while [ \$i -lt 1000 ]; do sleep 120 & i=\$((i+1)); done; wait" & n=$((n+1)); done; exec sleep 120'
+# bomb_of <seconds>
+bomb_of() { echo 'n=0; while [ $n -lt 6 ]; do sh -c "i=0; while [ \$i -lt 1000 ]; do sleep '"$1"' & i=\$((i+1)); done; wait" & n=$((n+1)); done; exec sleep '"$1"; }
+BOMB=$(bomb_of 120)
 started=$(docker inspect -f '{{.State.StartedAt}}' "$SB")
 still_running() { [ "$(docker inspect -f '{{.State.Running}} {{.State.StartedAt}}' "$SB")" = "true $started" ]; }
 # pids <container> <pids file>: of an inner container's cgroup, read in the sandbox's own group, which is not full
@@ -193,7 +208,19 @@ if still_running && inner_up; then pass "the sandbox runs on, with its Docker"; 
 fi
 timeout 120 docker exec "$SB" docker rm -f bomb1 bomb2 >/dev/null 2>&1 || fail "could not remove the bombs"
 
-# the sandbox's own group is full now, so nothing more can be started in it until the sleeps end
+# a RUN step: when its main shell ends, its processes end with it
+docker exec "$SB" mkdir -p /srv/bomb && bomb_of 30 | docker exec -i "$SB" sh -c 'cat > /srv/bomb/bomb.sh' \
+    || fail "could not put the bomb into the sandbox"
+out=$(build bomb 'COPY bomb.sh /' 'RUN sh /bomb.sh')
+if echo "$out" | grep -q "can't fork"; then pass "a bomb in a build step hits the step's limit"; else
+    fail "a bomb in a build step hit no limit: $(echo "$out" | tail -8)"
+fi
+if still_running && wait_for 120 inner_up; then pass "the sandbox answers after the build"; else
+    fail "bomb in a build step: $(state)"
+    sandbox_log
+fi
+
+# from an exec: the sandbox's own group is full now, so nothing more can be started in it until the sleeps end
 timeout 300 docker exec "$SB" sh -c "$BOMB" > "$W/bomb.log" 2>&1 &
 bomb=$!
 if wait_for 90 grep -q "can't fork" "$W/bomb.log"; then pass "a bomb from an exec hits the sandbox's own limit"; else

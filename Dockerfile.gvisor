@@ -1,4 +1,4 @@
-# gVisor sandbox: docker:dind plus gvisor-prepare.sh (see entrypoint.sh) and runc-limited. amd64 and arm64: build with
+# gVisor sandbox: docker:dind plus gvisor-prepare.sh (see entrypoint.sh) and runc-limited as runc. amd64 and arm64: build with
 # BuildKit, which sets TARGETARCH
 FROM docker:dind
 
@@ -38,7 +38,8 @@ COPY --chmod=755 prune-on-stop.sh /usr/local/bin/prune-on-stop.sh
 COPY sshd-prepare.sh /usr/local/bin/sshd-prepare.sh
 COPY egress-route.sh /usr/local/bin/egress-route.sh
 COPY gvisor-prepare.sh /usr/local/bin/gvisor-prepare.sh
-COPY runc-limited /usr/local/bin/runc-limited
+# Before the real runc (/usr/local/bin) on dockerd's PATH: a process limit for every container that has none
+COPY runc-limited /usr/local/sbin/runc
 COPY ssh-authorized-keys /usr/local/bin/ssh-authorized-keys
 COPY sshd_config /etc/ssh/sshd_config
 
@@ -53,7 +54,7 @@ RUN sed -i 's/\r//' \
     /usr/local/bin/sshd-prepare.sh \
     /usr/local/bin/egress-route.sh \
     /usr/local/bin/gvisor-prepare.sh \
-    /usr/local/bin/runc-limited \
+    /usr/local/sbin/runc \
     /usr/local/bin/ssh-authorized-keys \
     /etc/ssh/sshd_config \
  && chmod +x \
@@ -66,13 +67,10 @@ RUN sed -i 's/\r//' \
     /usr/local/bin/sshd-prepare.sh \
     /usr/local/bin/egress-route.sh \
     /usr/local/bin/gvisor-prepare.sh \
-    /usr/local/bin/runc-limited \
+    /usr/local/sbin/runc \
  && chown root:root /usr/local/bin/ssh-authorized-keys /etc/ssh/sshd_config \
  && chmod 755 /usr/local/bin/ssh-authorized-keys \
  && chmod 644 /etc/ssh/sshd_config
-
-# Extra arguments for dockerd (services/dockerd/run): containers without a process limit of their own get one
-RUN echo '--add-runtime limited=/usr/local/bin/runc-limited --default-runtime limited' > /etc/foxglove/dockerd-args
 
 EXPOSE 22
 
