@@ -43,6 +43,11 @@ args() {
 }
 args '{"limit":3000}' "after all global options" --debug --log /l --log-format json --root /r --criu /c --rootless auto --systemd-cgroup create id
 args '{"limit":3000}' "after a global option with =" --root=/r --log=/l run id
+# runc takes its long options with one dash too
+args '{"limit":3000}' "after global options with one dash" -debug -log /l -log-format json -root /r -criu /c -rootless auto create id
+args null "a root folder named create, with one dash" -root create state id
+config '{}'; sh "$script" -root /r create -bundle "$b" id >/dev/null; is '{"limit":3000}' "-bundle DIR"
+config '{}'; sh "$script" run "-bundle=$b" id >/dev/null; is '{"limit":3000}' "-bundle=DIR"
 args null "a container with the id create" start create
 args null "a container with the id run" --root /r delete run
 args null "a root folder named create" --root create state id

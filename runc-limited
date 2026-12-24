@@ -15,7 +15,7 @@ if [ "$runc" -ef "$0" ]; then
 fi
 
 # The subcommand is the first word that is no global option and no global option's value: an id or a value that reads
-# "create" does not count. The bundle is named after it
+# "create" does not count. The bundle is named after it. runc takes a long option with one dash too
 command=
 value=
 bundle=.
@@ -26,15 +26,15 @@ for arg in "$@"; do
             value=
         else
             case "$arg" in
-                --log|--log-format|--root|--criu|--rootless) value=1 ;;
+                -log|--log|-log-format|--log-format|-root|--root|-criu|--criu|-rootless|--rootless) value=1 ;;
                 -*) ;;
                 *) command=$arg ;;
             esac
         fi
         continue
     fi
-    case "$prev" in --bundle|-b) bundle=$arg ;; esac
-    case "$arg" in --bundle=*|-b=*) bundle=${arg#*=} ;; esac
+    case "$prev" in --bundle|-bundle|-b) bundle=$arg ;; esac
+    case "$arg" in --bundle=*|-bundle=*|-b=*) bundle=${arg#*=} ;; esac
     prev=$arg
 done
 

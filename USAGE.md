@@ -127,6 +127,11 @@ threads unless it is given one of its own, and so do the steps of `docker build`
 net, not a security boundary: three runaway containers at once, or root in the sandbox lifting the limits, can still take
 the sandbox down.
 
+**Known limit:** a runc of its own inside an inner container gets no such limit: a `docker buildx create` builder (the
+`docker-container` driver), Docker-in-Docker, kind or k3s. gVisor counts each cgroup by itself, so neither the wrapper
+nor the outer container's 3000 covers what they start, and a fork bomb there takes the sandbox down at
+`--pids-limit 16384`. `docker update --pids-limit -1` on a running container lifts its limit until its next start.
+
 **QEMU variant (the -kata image as a QEMU/KVM guest in an unprivileged container):**
 ```sh
 docker run -d --device /dev/kvm   --memory 2g --cpus 2 --stop-timeout 240   --name foxglove   -e FRP_SERVER_ADDR=frp.example.com   -e FRP_SERVER_PORT=7000   -e FRP_TOKEN=your-secret-token   -e BASE_DOMAIN=example.com   -v $(pwd)/instance-name:/vm/rootfs/etc/instance/name:ro   -v foxglove-data:/vm/rootfs/var/lib/docker   ghcr.io/csakaszamok/foxglove:0.17.0-qemu

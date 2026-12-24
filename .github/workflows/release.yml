@@ -109,19 +109,6 @@ jobs:
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
 
-      - name: Build and push gvisor
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: Dockerfile.gvisor
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-gvisor
-          labels: |
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.version=${{ steps.version.outputs.version }}
-            org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
-
       - name: Build and push qemu
         uses: docker/build-push-action@v6
         with:
@@ -131,6 +118,20 @@ jobs:
           build-args: |
             KATA_IMAGE=${{ env.IMAGE }}:${{ steps.version.outputs.version }}-kata
           tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-qemu
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.version.outputs.revision }}
+
+      # last: it is built under emulation for arm64, and a failure there must not keep another image back
+      - name: Build and push gvisor
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.gvisor
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}-gvisor
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}

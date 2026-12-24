@@ -107,8 +107,10 @@ if wait_for 120 inner_up; then pass "inner dockerd answers docker info"; else
 fi
 
 # 2. process limits, as a container and a build step see their own cgroup. The one with a limit of its own shows that
-# what is read is the container's group, not the sandbox's, which has 3000 too
+# what is read is the container's group, not the sandbox's own. That one has 3000 too, so it is 2999 while these are read:
+# a build step that saw it would show (arm64 has no bomb in a build step to tell the two apart)
 LIMIT=/sys/fs/cgroup/pids/pids.max
+docker exec "$SB" sh -c "echo 2999 > $LIMIT && [ \$(cat $LIMIT) = 2999 ]" || fail "could not set the sandbox's own limit to 2999"
 got=$(docker exec "$SB" docker run --rm alpine:3.22 cat "$LIMIT" 2>&1 | tail -1)
 if [ "$got" = 3000 ]; then pass "a container's process limit is 3000"; else fail "a container's limit: '$got'"; fi
 got=$(docker exec "$SB" docker run --rm --pids-limit 100 alpine:3.22 cat "$LIMIT" 2>&1 | tail -1)
@@ -122,6 +124,7 @@ build() {
 if out=$(build limit "RUN cat $LIMIT && [ \"\$(cat $LIMIT)\" = 3000 ]"); then pass "a RUN step's process limit is 3000"; else
     fail "a RUN step's limit: $(echo "$out" | tail -8)"
 fi
+docker exec "$SB" sh -c "echo 3000 > $LIMIT" || fail "could not set the sandbox's own limit back to 3000"
 
 # 3. a build, and a compose project with a published port
 # through exec, not docker cp: gVisor need not see what is written into its root file system from outside
@@ -156,8 +159,13 @@ if [ -n "$QUICK" ]; then
 fi
 
 # 5. the sandbox's own files survive a stop and a start (runsc --overlay2=none)
-docker exec "$SB" sh -c '! command -v tree >/dev/null && echo kept > /usr/local/marker && apk add --no-cache -q tree' \
-    || fail "could not write the marker and install a package"
+# a package the image does not have, with a command busybox does not have either
+PKG=htop
+if docker exec "$SB" sh -c "apk info -e $PKG || command -v $PKG" >/dev/null 2>&1; then
+    fail "$PKG is there before the install, so its check shows nothing: take another package"
+fi
+docker exec "$SB" sh -c 'echo kept > /usr/local/marker' || fail "could not write the marker"
+docker exec "$SB" apk add --no-cache -q "$PKG" || fail "could not install $PKG"
 before=$(logins)
 docker stop -t 60 "$SB" >/dev/null && docker start "$SB" >/dev/null
 if wait_for 120 inner_up; then pass "after restart: inner dockerd answers docker info"; else
@@ -166,7 +174,7 @@ if wait_for 120 inner_up; then pass "after restart: inner dockerd answers docker
 fi
 got=$(docker exec "$SB" cat /usr/local/marker 2>&1)
 if [ "$got" = kept ]; then pass "after restart: a file in /usr/local is there"; else fail "after restart: /usr/local/marker: $got"; fi
-if docker exec "$SB" tree --version >/dev/null 2>&1; then pass "after restart: the installed package is there"; else fail "after restart: the installed package is gone"; fi
+if docker exec "$SB" sh -c "apk info -e $PKG && $PKG --version" >/dev/null 2>&1; then pass "after restart: the installed package is there"; else fail "after restart: the installed package is gone"; fi
 if wait_for 60 logged_in_more_than "$before"; then pass "after restart: frpc logged in to frps again"; else
     fail "after restart: no new 'login to server success' within 60s"
     sandbox_log

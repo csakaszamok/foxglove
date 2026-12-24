@@ -5,7 +5,8 @@
 ### Added
 - `-gvisor`: a sandbox in gVisor, which needs no KVM, for amd64 and arm64. As `-kata`, with a DNS sidecar
   (`DNS_SERVER`); each inner container and `docker build` step without a process limit of its own gets 3000, and so do the
-  sandbox's own processes, so that a fork bomb does not take gVisor, and the sandbox, down. See USAGE.
+  sandbox's own processes, so that a fork bomb does not take gVisor, and the sandbox, down. A runc of its own inside an
+  inner container (a `buildx` builder container, Docker-in-Docker, kind, k3s) is not covered. See USAGE.
 - `tests/test-gvisor.sh`, `tests/test-gvisor-prepare.sh`, `tests/test-runc-limited.sh` and the `gvisor` workflow.
 
 ### Changed

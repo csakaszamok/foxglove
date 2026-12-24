@@ -43,7 +43,10 @@ COPY runc-limited /usr/local/sbin/runc
 COPY ssh-authorized-keys /usr/local/bin/ssh-authorized-keys
 COPY sshd_config /etc/ssh/sshd_config
 
-RUN sed -i 's/\r//' \
+# test: the wrapper (/usr/local/sbin/runc) runs the real runc by that path. The base is not pinned: should it move, the
+# build fails here, not every container in the sandbox
+RUN test -x /usr/local/bin/runc \
+ && sed -i 's/\r//' \
     /etc/foxglove/services/*/* \
     /usr/local/bin/service-*.sh \
     /usr/local/bin/entrypoint.sh \
