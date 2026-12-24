@@ -36,6 +36,10 @@ jobs:
       - name: Test
         run: IMAGE=foxglove:test-sysbox-vm RUN_OPTS=--runtime=sysbox-runc bash tests/ci.sh vm bash tests/test-vm.sh
 
+      - name: No RSA key under 2048 bits
+        if: ${{ !cancelled() }}
+        run: IMAGE=foxglove:test-sysbox-vm bash tests/ci.sh "rsa, vm" sh tests/test-sshd-rsa.sh
+
       - name: The -sysbox image
         id: sysbox
         if: ${{ !cancelled() }}

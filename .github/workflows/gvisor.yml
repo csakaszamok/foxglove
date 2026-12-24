@@ -60,5 +60,9 @@ jobs:
       - name: Integration test in gVisor
         run: IMAGE=foxglove:gvisor-ci QUICK=${{ matrix.quick }} bash tests/ci.sh "gvisor, ${{ matrix.runner }}" bash tests/test-gvisor.sh
 
+      - name: No RSA key under 2048 bits
+        if: ${{ !cancelled() }}
+        run: IMAGE=foxglove:gvisor-ci bash tests/ci.sh "rsa, gvisor ${{ matrix.runner }}" sh tests/test-sshd-rsa.sh
+
       - name: Everyday tools in the image
         run: IMAGE=foxglove:gvisor-ci bash tests/ci.sh "tools, gvisor ${{ matrix.runner }}" sh tests/test-tools.sh

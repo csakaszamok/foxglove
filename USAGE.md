@@ -236,7 +236,8 @@ Set `SLEEP_PRUNE=off` to skip the prune.
 
 ## SSH
 
-sshd takes only the keys in `/etc/instance/authorized_keys`, for root. Its host key is in `/etc/ssh/host-keys` (mount a
+sshd takes only the keys in `/etc/instance/authorized_keys`, for root; an RSA key among them must have 2048 bits or more
+(`RequiredRSASize`). Its host key is in `/etc/ssh/host-keys` (mount a
 folder there to keep it across new containers): an ed25519 key is made if there is none, and every RSA or ECDSA key
 already there (images up to 0.15 made them) is served too.
 

@@ -8,7 +8,12 @@
   sandbox's own processes, so that a fork bomb does not take gVisor, and the sandbox, down. See USAGE.
 - `tests/test-gvisor.sh`, `tests/test-gvisor-prepare.sh`, `tests/test-runc-limited.sh` and the `gvisor` workflow.
 
-The other variants work as in 0.16.0.
+### Changed
+- All variants: sshd takes no RSA key under 2048 bits (`RequiredRSASize 2048`; OpenSSH's own minimum is 1024). Such a
+  key in `authorized_keys` no longer signs in: make a new one (ed25519, or RSA of 2048 bits or more).
+  `tests/test-sshd-rsa.sh`.
+
+Apart from that, the other variants work as in 0.16.0.
 
 ## 0.16.0
 

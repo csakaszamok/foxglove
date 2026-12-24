@@ -120,6 +120,13 @@ jobs:
         run: |
           for i in kata dind sysbox; do IMAGE=foxglove:$i-ci bash tests/ci.sh "tools, $i" sh tests/test-tools.sh; done
 
+      - name: No RSA key under 2048 bits
+        if: ${{ !cancelled() }}
+        run: |
+          rc=0
+          for i in kata dind sysbox; do IMAGE=foxglove:$i-ci bash tests/ci.sh "rsa, $i" sh tests/test-sshd-rsa.sh || rc=1; done
+          exit $rc
+
       - name: Dump containers on failure
         if: failure()
         run: |
