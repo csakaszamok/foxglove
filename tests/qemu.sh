@@ -200,6 +200,9 @@ out=$(vexec -- grep -rl p9m-exec.pub /etc/ssh)
 cfg() { vexec -- sshd -T -C "addr=$1,user=root,host=x,laddr=10.0.2.15,lport=22" | tr A-Z a-z | grep -E '^authorizedkeys(file|command) ' | sort | tr '\n' ' '; }
 out=$(vexec -- sshd -T -C addr=127.0.0.1,user=root,host=x,laddr=10.0.2.15,lport=22 | grep -i '^persourcepenaltyexemptlist ' | cut -d' ' -f2)
 [ "$out" = 127.0.0.1,10.0.2.2 ] && pass "sshd locks out neither the tunnel nor p9m-vm-exec" || fail "exempt from sshd's lockout: $out"
+# the guest reads the -kata image's sshd_config (tests/test-sshd-rsa.sh is for the others)
+out=$(vexec -- sshd -T | grep -i '^requiredrsasize ' | cut -d' ' -f2)
+[ "$out" = 2048 ] && pass "the guest's sshd takes no RSA key under 2048 bits" || fail "RequiredRSASize in the guest: $out"
 fwd=$(cfg 10.0.2.2) loc=$(cfg 127.0.0.1)
 echo "sshd from 10.0.2.2: $fwd"; echo "sshd from 127.0.0.1: $loc"
 case "$fwd" in "authorizedkeyscommand none authorizedkeysfile /etc/ssh/p9m-exec.pub ") pass "sshd takes only the exec key from 10.0.2.2" ;;

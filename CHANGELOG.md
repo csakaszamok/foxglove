@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.17.0
+
+### Added
+- `-gvisor`: a sandbox in gVisor, which needs no KVM, for amd64 and arm64. As `-kata`, with a DNS sidecar
+  (`DNS_SERVER`); each inner container and `docker build` step without a process limit of its own gets 3000, and so do the
+  sandbox's own processes, so that a fork bomb does not take gVisor, and the sandbox, down. A runc of its own inside an
+  inner container (a `buildx` builder container, Docker-in-Docker, kind, k3s) is not covered. See USAGE.
+- `tests/test-gvisor.sh`, `tests/test-gvisor-prepare.sh`, `tests/test-runc-limited.sh` and the `gvisor` workflow.
+
+### Changed
+- All variants: sshd takes no RSA key under 2048 bits (`RequiredRSASize 2048`; OpenSSH's own minimum is 1024). Such a
+  key in `authorized_keys` no longer signs in: make a new one (ed25519, or RSA of 2048 bits or more).
+  `tests/test-sshd-rsa.sh`.
+- `-qemu`: no IPv6 in the guest's network (`ipv6=off` in QEMU's user-mode network). The guest is set up with
+  IPv4 only, as the sandbox's network is. `tests/test-start-vm.sh`.
+
+Apart from that, the other variants work as in 0.16.0.
+
 ## 0.16.0
 
 A sandbox starts faster: on `-sysbox`, SSH and Docker through frps come up about 3 s sooner.

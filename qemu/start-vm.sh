@@ -156,6 +156,7 @@ done
 
 # --- QEMU ----------------------------------------------------------------------------------------------------------
 log "booting: ${cpus} vCPU, ${mem} MB, $(qemu-system-x86_64 --version | head -1)"
+# ipv6=off: no IPv6 in the sandbox's network; p9m-vm-setup sets the guest up with IPv4 only
 # hostfwd: the guest's sshd on 127.0.0.1:2222 in the container, for p9m-vm-exec
 # -sandbox: QEMU's own seccomp filter (no obsolete syscalls, no fork/exec, no resource-control calls)
 # -run-with user=qemu: drops root once KVM, the memfd and the sockets are open
@@ -169,7 +170,7 @@ qemu-system-x86_64 \
   -append "console=hvc0 root=rootfs rootfstype=virtiofs rw init=/sbin/init panic=1 loglevel=4" \
   -chardev socket,id=vfs,path="$RUN/vfs.sock" \
   -device vhost-user-fs-pci,chardev=vfs,tag=rootfs,queue-size=1024 \
-  -netdev user,id=n0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n0,romfile= \
+  -netdev user,id=n0,ipv6=off,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=n0,romfile= \
   -device virtio-serial-pci,id=vser \
   -chardev stdio,id=con,signal=off -device virtconsole,chardev=con \
   -chardev socket,id=ctl,path="$RUN/ctl.sock",server=on,wait=off -device virtserialport,chardev=ctl,name=p9m.ctl \

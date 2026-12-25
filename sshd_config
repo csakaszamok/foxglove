@@ -13,6 +13,9 @@ KbdInteractiveAuthentication no
 PermitRootLogin prohibit-password
 PermitEmptyPasswords no
 
+# An RSA key under 2048 bits signs nobody in (sshd's own minimum is 1024)
+RequiredRSASize 2048
+
 # Keys come only from the p9m-mounted /etc/instance/authorized_keys, read on
 # every login by a root-owned helper. This sidesteps StrictModes rejecting a
 # bind mount that shows up as 0777 / foreign-owned (Docker Desktop on Windows)

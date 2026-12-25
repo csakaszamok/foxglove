@@ -1,6 +1,6 @@
 #!/bin/sh
 set -e
-# As PID 1 without an init (p9m's -kata) this shell would never see a stop: the kernel drops a signal PID 1 has no
+# As PID 1 without an init (p9m's -kata, -gvisor) this shell would never see a stop: the kernel drops a signal PID 1 has no
 # handler for. s6-svscan sets its own at the end
 trap 'exit 143' TERM INT
 
@@ -13,7 +13,7 @@ export FRP_SERVER_ADDR FRP_SERVER_PORT
 
 # Default route via the egress gateway (EGRESS_GATEWAY), before anything uses the network. Not fatal: without a route
 # nothing gets out, which is the safe side, and the sandbox can still be reached. The script is only in the images that
-# p9m puts on a network without a default route (-sysbox, -kata): -dind and -qemu skip it.
+# p9m puts on a network without a default route (-sysbox, -kata, -gvisor): -dind and -qemu skip it.
 EGRESS_ROUTE="${EGRESS_ROUTE:-/usr/local/bin/egress-route.sh}"
 if [ -x "$EGRESS_ROUTE" ]; then
     "$EGRESS_ROUTE" || echo "WARNING: no default route: nothing gets out of this sandbox" >&2
@@ -85,6 +85,10 @@ fi
 # Kata guest preparation (DNS, /sys, cgroups). Fatal: a half-prepared guest must not start.
 KATA_PREPARE="${KATA_PREPARE:-/usr/local/bin/kata-prepare.sh}"
 if [ -x "$KATA_PREPARE" ]; then "$KATA_PREPARE"; fi
+
+# The same for a gVisor sandbox (-gvisor): DNS, cgroups, the process limit of the sandbox's own processes. Fatal
+GVISOR_PREPARE="${GVISOR_PREPARE:-/usr/local/bin/gvisor-prepare.sh}"
+if [ -x "$GVISOR_PREPARE" ]; then "$GVISOR_PREPARE"; fi
 
 # docker:dind's own start puts a tmpfs on /tmp unless one is there. By then SSH works, and what a user had put in /tmp
 # would be hidden under it: so it is mounted here, before the programs start

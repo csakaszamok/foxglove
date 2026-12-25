@@ -1,0 +1,68 @@
+# The -gvisor image in gVisor: tests/test-gvisor.sh. The gVisor release and its flags are those of p9m; keep them the same.
+name: gvisor
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "feat/**"]
+
+permissions:
+  contents: read
+
+env:
+  GVISOR_VERSION: "20261224.0"
+
+jobs:
+  gvisor:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            sha512: 844c787f2a6a2aaf1df37a6d079e2316b82d519cfc3ae57b551f15d51f631b401e4b2f12f28ee3ded0388e41bfe386bc279453f57f67a88a62c3af9e211dd3f9
+            quick: ""
+          - runner: ubuntu-24.04-arm
+            sha512: 97a2d3a63f0b5edbc8bce586fde05b835771ec62c298e388ab6963a5510c11b4f56303c73baedbf2cdedb77070a18c1de981f45147a74586d34c9ef5dc2c0e34
+            quick: "1"
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Unit tests
+        run: |
+          rc=0
+          for t in runc-limited gvisor-prepare; do
+            bash tests/ci.sh "$t, ${{ matrix.runner }}" sh "tests/test-$t.sh" || rc=1
+          done
+          exit $rc
+
+      - name: Install gVisor
+        run: |
+          set -eux
+          url="https://storage.googleapis.com/gvisor/releases/release/$GVISOR_VERSION/$(uname -m)/gvisor.tar.zstd"
+          curl -fsSL -o /tmp/gvisor.tar.zstd "$url"
+          echo "${{ matrix.sha512 }}  /tmp/gvisor.tar.zstd" | sha512sum -c -
+          dir="/opt/gvisor/$GVISOR_VERSION"
+          sudo mkdir -p "$dir"
+          sudo tar --zstd -xf /tmp/gvisor.tar.zstd -C "$dir"
+          "$dir/runsc" --version
+          [ -s /etc/docker/daemon.json ] || echo '{}' | sudo tee /etc/docker/daemon.json
+          sudo jq --arg p "$dir/runsc" '.runtimes.gvisor = {path: $p, runtimeArgs: ["--net-raw", "--allow-packet-socket-write", "--overlay2=none"]}' \
+            /etc/docker/daemon.json > /tmp/daemon.json
+          sudo cp /tmp/daemon.json /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker run --rm --runtime=gvisor alpine:3.22 uname -r | grep gvisor
+
+      - name: Build the -gvisor image
+        run: docker build -f Dockerfile.gvisor -t foxglove:gvisor-ci .
+
+      - name: Integration test in gVisor
+        run: IMAGE=foxglove:gvisor-ci QUICK=${{ matrix.quick }} bash tests/ci.sh "gvisor, ${{ matrix.runner }}" bash tests/test-gvisor.sh
+
+      - name: No RSA key under 2048 bits
+        if: ${{ !cancelled() }}
+        run: IMAGE=foxglove:gvisor-ci bash tests/ci.sh "rsa, gvisor ${{ matrix.runner }}" sh tests/test-sshd-rsa.sh
+
+      - name: Everyday tools in the image
+        run: IMAGE=foxglove:gvisor-ci bash tests/ci.sh "tools, gvisor ${{ matrix.runner }}" sh tests/test-tools.sh
