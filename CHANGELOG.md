@@ -13,6 +13,8 @@
 - All variants: sshd takes no RSA key under 2048 bits (`RequiredRSASize 2048`; OpenSSH's own minimum is 1024). Such a
   key in `authorized_keys` no longer signs in: make a new one (ed25519, or RSA of 2048 bits or more).
   `tests/test-sshd-rsa.sh`.
+- `-qemu`: no IPv6 in the guest's network (`ipv6=off` in QEMU's user-mode network). The guest is set up with
+  IPv4 only, as the sandbox's network is. `tests/test-start-vm.sh`.
 
 Apart from that, the other variants work as in 0.16.0.
 

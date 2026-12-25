@@ -1,6 +1,7 @@
 #!/bin/sh
-# Unit tests for qemu/start-vm.sh: how QEMU gets the inner disk. Run from the repo root. No KVM and no root needed: a
-# copy of the script works in a temporary directory, with QEMU, virtiofsd and the disk tools mocked on PATH.
+# Unit tests for qemu/start-vm.sh: how QEMU gets the inner disk and its network. Run from the repo root. No KVM
+# and no root needed: a copy of the script works in a temporary directory, with QEMU, virtiofsd and the disk tools
+# mocked on PATH.
 PASS=0
 FAIL=0
 
@@ -73,6 +74,14 @@ if [ "$(cat "$T/dd-args")" = "if=$IMG of=/dev/null bs=4096 count=1 iflag=direct"
     pass "the probe only reads the disk, as qemu"
 else
     fail "probe (dd $(cat "$T/dd-args") as $(cat "$T/ran-as"))"
+fi
+
+# Test: the guest's network has no IPv6, and only the way in for p9m-vm-exec
+netdev=$(grep '^user,' "$T/qemu-args")
+if [ "$netdev" = "user,id=n0,ipv6=off,hostfwd=tcp:127.0.0.1:2222-:22" ]; then
+    pass "the guest's network: no IPv6, its sshd on the container's loopback"
+else
+    fail "network (netdev=$netdev)"
 fi
 
 # Test: an existing disk is used as it is
